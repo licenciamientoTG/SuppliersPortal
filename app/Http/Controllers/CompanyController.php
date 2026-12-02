@@ -26,27 +26,43 @@ class CompanyController extends Controller
      */
     public function index()
     {
-        return view('companies.index');
+        return view('companies.index', ['companyCount' => Company::count()]);
     }
 
     /**
-     * Endpoint AJAX para DataTable.
+     * Endpoint AJAX para DataTable. Todo va en la columna "ui" como texto plano:
+     * la vista lo escapa al pintarlo.
      */
     public function datatable(Request $request)
     {
-        $user = $request->user();
+        $companies = Company::query()->get([
+            'id', 'code', 'name', 'legal_name', 'rfc', 'tax_regime', 'is_active',
+            'fiscal_street', 'fiscal_exterior_number', 'fiscal_interior_number',
+            'fiscal_neighborhood', 'fiscal_municipality', 'fiscal_state', 'fiscal_postal_code',
+        ]);
+        $usage = Company::usageCounts($companies->pluck('id')->all());
 
-        // Empresas visibles = todas las empresas
-        $query = Company::all();
+        return DataTables::of($companies)
+            ->addColumn('ui', function (Company $company) use ($usage) {
+                $counts = $usage[$company->id] ?? [];
 
-        return DataTables::of($query)
-            ->addColumn('tax_regime_label', fn ($row) => $row->taxRegimeLabel() ?? '—')
-            ->addColumn('fiscal_address', fn ($row) => e(implode(' · ', $row->fiscalAddressLines())) ?: '<span class="text-muted">Sin capturar</span>')
-            ->addColumn('actions', function ($row) {
-                return view('companies.partials.actions', compact('row'))->render();
+                return [
+                    'code' => $company->code,
+                    'name' => $company->name,
+                    'legal_name' => $company->legal_name,
+                    'rfc' => $company->rfc,
+                    'tax_regime' => $company->taxRegimeLabel(),
+                    'address' => implode(' · ', $company->fiscalAddressLines()),
+                    'missing' => $company->fiscalMissing(),
+                    'active' => (bool) $company->is_active,
+                    'in_use' => Company::describeUsage($counts),
+                    'edit_url' => route('companies.edit', $company),
+                    'delete_url' => route('companies.destroy', $company),
+                    'toggle_url' => route('companies.toggle-active', $company),
+                ];
             })
-            ->editColumn('is_active', fn ($row) => $row->is_active ? '<span class="badge bg-success">Activo</span>' : '<span class="badge bg-secondary">Inactivo</span>')
-            ->rawColumns(['fiscal_address', 'is_active', 'actions'])
+            ->only(['id', 'ui'])
+            ->escapeColumns([])
             ->make(true);
     }
 
@@ -108,13 +124,38 @@ class CompanyController extends Controller
     }
 
     /**
-     * Eliminar empresa.
+     * Eliminar empresa. Solo si nada la usa: si tiene centros de costo, usuarios,
+     * requisiciones, etc., se responde 422 explicando qué tiene para desactivarla.
      */
     public function destroy(Company $company)
     {
+        $usage = Company::usageCounts([$company->id])[$company->id] ?? [];
+
+        if ($usage !== []) {
+            return response()->json([
+                'success' => false,
+                'in_use' => true,
+                'message' => "No se puede eliminar {$company->name}: tiene ".Company::describeUsage($usage).'. Desactívala para que deje de usarse.',
+            ], 422);
+        }
+
         $company->delete();
 
-        return response()->json(['success' => true]);
+        return response()->json(['success' => true, 'message' => "{$company->name} se eliminó."]);
+    }
+
+    /**
+     * Activar o desactivar una empresa desde el listado.
+     */
+    public function toggleActive(Company $company)
+    {
+        $company->update(['is_active' => ! $company->is_active]);
+
+        return response()->json([
+            'success' => true,
+            'active' => $company->is_active,
+            'message' => $company->is_active ? "{$company->name} se reactivó." : "{$company->name} se desactivó.",
+        ]);
     }
 
     /**

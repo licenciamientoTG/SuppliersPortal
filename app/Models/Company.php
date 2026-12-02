@@ -5,6 +5,8 @@ namespace App\Models;
 use App\Support\SupplierFiscalCatalog;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class Company extends Model
 {
@@ -83,6 +85,81 @@ class Company extends Model
         return $query->whereHas('users', function ($q) use ($user) {
             $q->where('users.id', $user->id);
         });
+    }
+
+    /**
+     * Tablas que apuntan a una empresa, con su nombre en singular y plural.
+     * Una empresa con cualquiera de estos registros no se puede eliminar.
+     */
+    public const USAGE_TABLES = [
+        'cost_centers' => ['centro de costo', 'centros de costo'],
+        'requisitions' => ['requisición', 'requisiciones'],
+        'contracts' => ['contrato', 'contratos'],
+        'stations' => ['estación', 'estaciones'],
+        'receiving_locations' => ['ubicación de recepción', 'ubicaciones de recepción'],
+        'company_user' => ['usuario asignado', 'usuarios asignados'],
+        'products_services' => ['producto del catálogo', 'productos del catálogo'],
+        'cfdi_validation_logs' => ['validación de CFDI', 'validaciones de CFDI'],
+    ];
+
+    /**
+     * Cuántos registros de cada tabla apuntan a cada empresa.
+     *
+     * @return array<int, array<string, int>> [company_id => [tabla => total]]
+     */
+    public static function usageCounts(?array $companyIds = null): array
+    {
+        $usage = [];
+
+        foreach (array_keys(self::USAGE_TABLES) as $table) {
+            if (! Schema::hasColumn($table, 'company_id')) {
+                continue;
+            }
+
+            DB::table($table)
+                ->when($companyIds !== null, fn ($q) => $q->whereIn('company_id', $companyIds))
+                ->whereNotNull('company_id')
+                ->groupBy('company_id')
+                ->selectRaw('company_id, COUNT(*) as total')
+                ->pluck('total', 'company_id')
+                ->each(function ($total, $companyId) use (&$usage, $table) {
+                    $usage[(int) $companyId][$table] = (int) $total;
+                });
+        }
+
+        return $usage;
+    }
+
+    /** Texto legible de lo que usa la empresa, p. ej. "12 centros de costo y 3 usuarios asignados". */
+    public static function describeUsage(array $counts): string
+    {
+        $parts = collect($counts)
+            ->filter()
+            ->map(fn ($total, $table) => $total.' '.self::USAGE_TABLES[$table][$total === 1 ? 0 : 1])
+            ->values();
+
+        if ($parts->count() <= 1) {
+            return (string) $parts->first();
+        }
+
+        return $parts->slice(0, -1)->implode(', ').' y '.$parts->last();
+    }
+
+    /**
+     * Qué datos del membrete fiscal faltan (vacío = listo para las órdenes de compra).
+     *
+     * @return array<int, string>
+     */
+    public function fiscalMissing(): array
+    {
+        $addressFields = ['fiscal_street', 'fiscal_exterior_number', 'fiscal_neighborhood', 'fiscal_municipality', 'fiscal_state', 'fiscal_postal_code'];
+
+        return array_values(array_filter([
+            blank($this->legal_name) ? 'razón social' : null,
+            blank($this->rfc) ? 'RFC' : null,
+            blank($this->tax_regime) ? 'régimen' : null,
+            collect($addressFields)->contains(fn ($field) => blank($this->{$field})) ? 'domicilio' : null,
+        ]));
     }
 
     /**

@@ -127,10 +127,11 @@ class CompanyFiscalAddressTest extends TestCase
 
         $rows = collect($this->getJson(route('companies.datatable'))->assertOk()->json('data'))->keyBy('id');
 
-        $this->assertSame('601 · General de Ley Personas Morales', $rows[$company->id]['tax_regime_label']);
-        $this->assertStringContainsString('Av. Insurgentes Sur 1234, Int. 5, Del Valle', $rows[$company->id]['fiscal_address']);
-        $this->assertStringContainsString('C.P. 03100', $rows[$company->id]['fiscal_address']);
-        $this->assertStringContainsString('Sin capturar', $rows[$withoutAddress->id]['fiscal_address']);
+        $this->assertSame('601 · General de Ley Personas Morales', $rows[$company->id]['ui']['tax_regime']);
+        $this->assertStringContainsString('Av. Insurgentes Sur 1234, Int. 5, Del Valle', $rows[$company->id]['ui']['address']);
+        $this->assertStringContainsString('C.P. 03100', $rows[$company->id]['ui']['address']);
+        $this->assertSame('', $rows[$withoutAddress->id]['ui']['address']);
+        $this->assertContains('domicilio', $rows[$withoutAddress->id]['ui']['missing']);
     }
 
     public function test_purchase_order_pdf_letterhead_shows_fiscal_address(): void

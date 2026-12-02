@@ -281,6 +281,7 @@ Route::middleware(['auth', 'lock'])->group(function () {
     Route::middleware('module.access:catalogs_config')->group(function () {
         Route::middleware('module.access:catalog_companies')->get('companies/datatable', [CompanyController::class, 'datatable'])->name('companies.datatable');
         Route::middleware('module.access:catalog_companies')->resource('companies', CompanyController::class)->except(['show']);
+        Route::middleware('module.access:catalog_companies')->patch('companies/{company}/toggle-active', [CompanyController::class, 'toggleActive'])->name('companies.toggle-active');
 
         Route::middleware('module.access:catalog_stations')->get('stations/datatable', [StationController::class, 'datatable'])->name('stations.datatable');
         Route::middleware('module.access:catalog_stations')->resource('stations', StationController::class);
