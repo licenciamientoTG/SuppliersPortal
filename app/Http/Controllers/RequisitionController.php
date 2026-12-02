@@ -15,6 +15,7 @@ use App\Models\ProductService;
 use App\Models\ReceivingLocation;
 use App\Models\Requisition;
 use App\Models\RequisitionItem;
+use App\Support\RequisitionListStatus;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -68,149 +69,79 @@ class RequisitionController extends Controller
     }
 
     /**
-     * Get requisitions for DataTables.
+     * Requisiciones para el listado (DataTables en modo cliente).
+     *
+     * Solo viaja lo que se muestra, en la columna "ui" como texto plano que la
+     * vista escapa al pintarlo. Las partidas y cotizaciones se cargan para
+     * calcular el centro de costo y los bloqueos, pero no se envían.
      */
     public function datatable(Request $request, \App\Services\Rfq\RfqBlockStatusService $rfqBlockStatus): JsonResponse
     {
-        // Usamos withCount para que el conteo venga en la consulta principal
-        $query = Requisition::query()
-            ->visibleTo($request->user())
-            ->with(['items.costCenter', 'requester', 'department', 'rfqs'])
-            ->withCount('items');
+        $user = $request->user();
+        $isBuyer = $user->hasAnyRole(['buyer', 'superadmin']);
+        $isCatalogAdmin = $user->hasAnyRole(['catalog_admin', 'superadmin']);
+        $principalIds = array_map('intval', app(\App\Services\ApprovalDelegationService::class)->accessiblePrincipalIds($user));
 
-        return DataTables::of($query)
-            ->addColumn('cost_center', fn ($r) => e($r->primaryCostCenterLabel()))
-            ->addColumn('department', fn ($r) => e($r->department?->name ?? '—'))
-            ->addColumn('requester', fn ($r) => e($r->requester?->name ?? '—'))
+        $requisitions = Requisition::query()
+            ->visibleTo($user)
+            ->with([
+                'items' => fn ($query) => $query->select('id', 'requisition_id', 'cost_center_id', 'line_number')->orderBy('line_number'),
+                'items.costCenter:id,code,name',
+                'requester:id,name',
+                'rfqs',
+                'quotationSummaries' => fn ($query) => $query->where('approval_status', 'pending')
+                    ->select('id', 'requisition_id', 'current_approver_user_id', 'approval_status'),
+                'quotationSummaries.currentApprover:id,name',
+            ])
+            ->withCount('items')
+            ->get();
 
-            ->addColumn('title', fn ($r) => $r->description ?: 'Sin título')
-
-            // 'items_count' ya vendrá como atributo gracias a withCount
-            ->editColumn('items_count', function ($r) {
-                return $r->items_count;
-            })
-
-            // ✅ Status con data-status para filtrado
-            ->editColumn('status', function ($requisition) use ($rfqBlockStatus) {
-                $summary = in_array($requisition->status, [RequisitionStatus::IN_QUOTATION, RequisitionStatus::QUOTED], true)
+        return DataTables::of($requisitions)
+            ->addColumn('ui', function (Requisition $requisition) use ($user, $isBuyer, $isCatalogAdmin, $principalIds, $rfqBlockStatus) {
+                $status = $requisition->status;
+                $summary = in_array($status, [RequisitionStatus::IN_QUOTATION, RequisitionStatus::QUOTED], true)
                     ? $rfqBlockStatus->requisitionSummary($requisition->rfqs)
                     : ['blocked' => 0, 'submitted' => 0];
-                $isBlocked = $summary['blocked'] > 0;
-                $label = $isBlocked ? 'Bloqueada' : $requisition->status->label();
-                $status = $isBlocked ? 'BLOCKED' : $requisition->status->value;
-                $class = $isBlocked ? 'danger' : $requisition->status->badgeClass();
-                $detail = $isBlocked
-                    ? ' title="'.e($summary['blocked'].' de '.$summary['submitted'].' cotizaciones bloqueadas').'"'
-                    : '';
+                $state = RequisitionListStatus::for($status, $summary['blocked'], $summary['submitted']);
 
-                return '<span data-status="'.$status.'" class="badge bg-'.$class.'"'.$detail.'>'.$label.'</span>';
+                $pendingSummaries = $status === RequisitionStatus::IN_APPROVAL ? $requisition->quotationSummaries : collect();
+                $approvers = $pendingSummaries->pluck('currentApprover.name')->filter()->unique();
+                if ($approvers->isNotEmpty()) {
+                    $state['next'] = 'Autoriza '.$approvers->implode(', ');
+                }
+
+                $isOwner = (int) $requisition->requested_by === (int) $user->id || (int) $requisition->created_by === (int) $user->id;
+                $mine = ($isOwner && in_array($status->value, RequisitionListStatus::REQUESTER_TURN, true))
+                    || ($isBuyer && in_array($status->value, RequisitionListStatus::BUYER_TURN, true))
+                    || ($isCatalogAdmin && $status === RequisitionStatus::PAUSED)
+                    || $pendingSummaries->contains(fn ($summary) => in_array((int) $summary->current_approver_user_id, $principalIds, true));
+
+                // Se edita desde el formulario Livewire, que solo acepta borradores y rechazadas.
+                $canUpdate = $user->can('update', $requisition);
+                $actions = [['key' => 'show', 'label' => 'Ver detalle', 'url' => route('requisitions.show', $requisition)]];
+                if ($canUpdate && in_array($status, [RequisitionStatus::DRAFT, RequisitionStatus::REJECTED], true)) {
+                    $actions[] = ['key' => 'edit', 'label' => $status === RequisitionStatus::REJECTED ? 'Corregir y reenviar' : 'Editar', 'url' => route('requisitions.edit-livewire', $requisition)];
+                }
+                if ($canUpdate && $requisition->canBeCancelled()) {
+                    $actions[] = ['key' => 'cancel', 'label' => 'Cancelar requisición', 'url' => route('requisitions.cancel', $requisition)];
+                }
+
+                return [
+                    'folio' => $requisition->folio ?: 'Sin folio',
+                    'title' => $requisition->description ?: 'Sin título',
+                    'cost_center' => $requisition->primaryCostCenterLabel(),
+                    'requester' => $requisition->requester?->name,
+                    'items' => (int) $requisition->items_count,
+                    'fecha' => $requisition->created_at?->format('d/m/Y'),
+                    'fecha_iso' => $requisition->created_at?->format('Y-m-d'),
+                    'fecha_ts' => $requisition->created_at?->getTimestamp() ?? 0,
+                    'state' => $state,
+                    'mine' => $mine,
+                    'actions' => $actions,
+                ];
             })
-            ->editColumn('required_date', function ($r) {
-                if (! $r->required_date) {
-                    return '—';
-                }
-
-                try {
-                    // Si es un objeto Carbon o DateTime
-                    if ($r->required_date instanceof \Carbon\Carbon || $r->required_date instanceof \DateTime) {
-                        return $r->required_date->format('d/m/Y');
-                    }
-
-                    // Si es un string, convertirlo a Carbon
-                    return \Carbon\Carbon::parse($r->required_date)->format('d/m/Y');
-                } catch (\Exception $e) {
-                    return $r->required_date; // Retornar el valor original si falla
-                }
-            })
-
-            // ✅ Fecha de creación - Manejo seguro
-            ->editColumn('created_at', function ($r) {
-                if (! $r->created_at) {
-                    return '—';
-                }
-
-                try {
-                    // Si es un objeto Carbon o DateTime
-                    if ($r->created_at instanceof \Carbon\Carbon || $r->created_at instanceof \DateTime) {
-                        return $r->created_at->format('d/m/Y');
-                    }
-
-                    // Si es un string, convertirlo a Carbon
-                    return \Carbon\Carbon::parse($r->created_at)->format('d/m/Y');
-                } catch (\Exception $e) {
-                    return $r->created_at; // Retornar el valor original si falla
-                }
-            })
-
-            // ✅ Filtros personalizados para fechas (buscar por formato ISO YYYY-MM-DD)
-            ->filterColumn('required_date', function ($query, $keyword) {
-                // Convertir la búsqueda DD/MM/YYYY o YYYY-MM-DD a formato que SQL entienda
-                if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $keyword)) {
-                    // Si viene en formato ISO (YYYY-MM-DD) del input type="date"
-                    $query->where('required_date', '>=', \Carbon\Carbon::parse($keyword)->startOfDay())
-                        ->where('required_date', '<=', \Carbon\Carbon::parse($keyword)->endOfDay());
-                } elseif (preg_match('/^(\d{2})\/(\d{2})\/(\d{4})$/', $keyword, $matches)) {
-                    // Si viene en formato DD/MM/YYYY
-                    $date = "{$matches[3]}-{$matches[2]}-{$matches[1]}";
-                    $query->where('required_date', '>=', \Carbon\Carbon::parse($date)->startOfDay())
-                        ->where('required_date', '<=', \Carbon\Carbon::parse($date)->endOfDay());
-                }
-            })
-
-            ->filterColumn('created_at', function ($query, $keyword) {
-                // Convertir la búsqueda DD/MM/YYYY o YYYY-MM-DD a formato que SQL entienda
-                if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $keyword)) {
-                    // Si viene en formato ISO (YYYY-MM-DD) del input type="date"
-                    $query->where('created_at', '>=', \Carbon\Carbon::parse($keyword)->startOfDay())
-                        ->where('created_at', '<=', \Carbon\Carbon::parse($keyword)->endOfDay());
-                } elseif (preg_match('/^(\d{2})\/(\d{2})\/(\d{4})$/', $keyword, $matches)) {
-                    // Si viene en formato DD/MM/YYYY
-                    $date = "{$matches[3]}-{$matches[2]}-{$matches[1]}";
-                    $query->where('created_at', '>=', \Carbon\Carbon::parse($date)->startOfDay())
-                        ->where('created_at', '<=', \Carbon\Carbon::parse($date)->endOfDay());
-                }
-            })
-
-            // ✅ Filtro personalizado para status (buscar por el valor del enum)
-            ->filterColumn('title', function ($query, $keyword) {
-                $query->where('description', 'like', '%'.$keyword.'%');
-            })
-
-            ->filterColumn('status', function ($query, $keyword) {
-                if (! empty($keyword)) {
-                    $query->where('status', $keyword);
-                }
-            })
-
-            ->addColumn('actions', function ($r) {
-                $showUrl = route('requisitions.show', $r->id);
-                $editUrl = route('requisitions.edit-livewire', $r->id);
-                $deleteUrl = route('requisitions.destroy', $r->id);
-                $cancelUrl = route('requisitions.cancel', $r->id);
-
-                // Permisos
-                $canEdit = Auth::user()->can('update', $r) && $r->canBeEdited();
-                $canDelete = Auth::user()->can('update', $r) && $r->canBeDeleted();
-                $canCancel = Auth::user()->can('update', $r) && $r->canBeCancelled();
-
-                $csrfToken = csrf_token();
-
-                $html = '<div class="d-flex justify-content-end gap-1">'
-                    .'<a class="btn btn-sm btn-outline-secondary" href="'.$showUrl.'" title="Ver Detalles"><i class="ti ti-eye"></i></a>';
-
-                if ($canEdit) {
-                    $html .= '<a class="btn btn-sm btn-outline-primary" href="'.$editUrl.'" title="Editar"><i class="ti ti-pencil"></i></a>';
-                }
-                // Cancelar (PENDING, PAUSED, IN_QUOTATION)
-                if ($canCancel) {
-                    $html .= '<button type="button" class="btn btn-sm btn-outline-warning js-cancel-btn" data-folio="'.$r->folio.'" data-url="'.$cancelUrl.'" title="Cancelar"><i class="ti ti-ban"></i></button>';
-                }
-
-                $html .= '</div>';
-
-                return $html;
-            })
-            ->rawColumns(['status', 'actions'])
+            ->only(['id', 'ui'])
+            ->escapeColumns([])
             ->make(true);
     }
 
@@ -370,9 +301,10 @@ class RequisitionController extends Controller
 
         // Validar motivo de cancelación
         $request->validate([
-            'cancellation_reason' => 'required|string|max:1000',
+            'cancellation_reason' => 'required|string|min:10|max:1000',
         ], [
             'cancellation_reason.required' => 'Debe proporcionar un motivo de cancelación.',
+            'cancellation_reason.min' => 'El motivo debe tener al menos 10 caracteres.',
             'cancellation_reason.max' => 'El motivo no puede exceder 1000 caracteres.',
         ]);
 
