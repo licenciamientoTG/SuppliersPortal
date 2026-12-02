@@ -36,17 +36,43 @@ class ProductServiceController extends Controller
      */
     public function index(): View
     {
-        return view('products_services.index');
+        $user = auth()->user();
+
+        return view('products_services.index', [
+            'catalogStates' => ProductService::CATALOG_STATES,
+            'catalogPermissions' => [
+                'manageStatus' => (bool) $user?->can('manageStatus', ProductService::class),
+                'delete' => (bool) $user?->can('delete', ProductService::class),
+            ],
+        ]);
     }
 
     /**
-     * DataTable server-side para el listado de productos/servicios
+     * Datos del listado. La vista los carga completos (sin serverSide) para que
+     * filtros y exportaciones operen sobre todo el catálogo, así que solo se
+     * envían las columnas que se muestran; badges y acciones se arman en el navegador.
      */
     public function datatable(Request $request)
     {
-        // La columna "Cuenta / Subcuenta" requiere la relacion subaccounts.account;
-        // el resto de columnas no muestran relaciones adicionales.
-        $query = ProductService::query()->with(['subaccounts.account']);
+        $query = ProductService::query()
+            ->select([
+                'products_services.id',
+                'products_services.code',
+                'products_services.short_name',
+                'products_services.technical_description',
+                'products_services.product_type',
+                'products_services.sat_product_code',
+                'products_services.unit_of_measure',
+                'products_services.estimated_price',
+                'products_services.currency_code',
+                'products_services.status',
+                'products_services.is_active',
+                'products_services.rejection_reason',
+            ])
+            ->with(['subaccounts' => fn ($q) => $q
+                ->select('subaccounts.id', 'subaccounts.account_id', 'subaccounts.name', 'subaccounts.is_active')
+                ->with('account:id,name'),
+            ]);
 
         $user = $request->user();
         $canManageCatalog = $user?->can('productos.administrar')
@@ -68,89 +94,19 @@ class ProductServiceController extends Controller
                         ->orWhere('short_name', 'like', "%{$keyword}%");
                 });
             })
-            ->addColumn('creator_name', fn ($p) => e($p->creator?->name ?? '—'))
-            ->addColumn('product_type_badge', function ($p) {
-                $color = $p->product_type === 'SERVICIO' ? 'info' : 'primary';
-
-                return '<span class="badge bg-'.$color.'">'.$p->product_type.'</span>';
-            })
-            ->editColumn('estimated_price', fn ($p) => number_format((float) $p->estimated_price, 2))
-            ->editColumn('status', function ($p) {
-                $status = ProductServiceStatus::from($p->status);
-                $cls = ProductServiceStatus::badgeClass($status);
-                $label = ProductServiceStatus::options()[$status->value] ?? $status->value;
-                $activeIcon = $p->is_active ? '<i class="ti ti-check-circle ms-1"></i>' : '';
-
-                return '<span class="badge bg-'.$cls.'">'.$label.$activeIcon.'</span>';
-            })
-            ->editColumn('technical_description', function ($p) {
-                $display = $p->short_name ?? Str::limit($p->technical_description, 60);
-
-                return e($display);
-            })
-            ->addColumn('cuenta_subcuenta', function ($p) {
-                $pairs = $p->subaccounts
-                    ->filter(fn ($subaccount) => $subaccount->account)
-                    ->map(fn ($subaccount) => e($subaccount->account->name).'-'.e($subaccount->name));
-
-                return $pairs->isNotEmpty() ? $pairs->implode('<br>') : '<span class="text-muted">—</span>';
-            })
-            ->addColumn('actions', function ($p) {
-                $showUrl = route('products-services.show', $p->id);
-                $editUrl = route('products-services.edit', $p->id);
-                $deleteUrl = route('products-services.destroy', $p->id);
-
-                // Opciones según el estado
-                $canActivate = $p->status === ProductServiceStatus::PENDING->value;
-                $canDeactivate = $p->status === ProductServiceStatus::ACTIVE->value;
-                $canReject = $p->status === ProductServiceStatus::PENDING->value;
-                $canReactivate = $p->status === ProductServiceStatus::INACTIVE->value;
-
-                $html = '<div class="d-flex justify-content-end gap-1">'
-                    .'<a class="btn btn-sm btn-outline-secondary" href="'.$showUrl.'" title="Ver"><i class="ti ti-eye"></i></a>'
-                    .'<a class="btn btn-sm btn-outline-primary" href="'.$editUrl.'" title="Editar"><i class="ti ti-pencil"></i></a>';
-
-                // Acciones de estado (solo para Administrador del Catálogo)
-                if (auth()->check() && auth()->user()->hasRole(['catalog_admin', 'superadmin'])) {
-                    if ($canActivate) {
-                        $approveUrl = route('products-services.approve', $p->id);
-                        $html .= '<form action="'.$approveUrl.'" method="POST" class="js-approve-form d-inline">'
-                            .csrf_field()
-                            .'<button type="submit" class="btn btn-sm btn-outline-success" title="Aprobar"><i class="ti ti-check"></i></button>'
-                            .'</form>';
-                    }
-
-                    if ($canReject) {
-                        $rejectUrl = route('products-services.reject', $p->id);
-                        $html .= '<a class="btn btn-sm btn-outline-warning js-reject-btn" href="#" data-url="'.$rejectUrl.'" data-entity="'.$p->code.'" title="Rechazar"><i class="ti ti-x"></i></a>';
-                    }
-
-                    if ($canDeactivate) {
-                        $deactivateUrl = route('products-services.deactivate', $p->id);
-                        $html .= '<form action="'.$deactivateUrl.'" method="POST" class="js-status-action-form d-inline">'
-                            .csrf_field()
-                            .'<button type="submit" class="btn btn-sm btn-outline-secondary" title="Desactivar"><i class="ti ti-circle-off"></i></button>'
-                            .'</form>';
-                    }
-
-                    if ($canReactivate) {
-                        $reactivateUrl = route('products-services.reactivate', $p->id);
-                        $html .= '<form action="'.$reactivateUrl.'" method="POST" class="js-status-action-form d-inline">'
-                            .csrf_field()
-                            .'<button type="submit" class="btn btn-sm btn-outline-success" title="Reactivar"><i class="ti ti-circle-check"></i></button>'
-                            .'</form>';
-                    }
-                }
-
-                $html .= '<form action="'.$deleteUrl.'" method="POST" class="js-delete-form d-inline">'
-                    .csrf_field().method_field('DELETE')
-                    .'<button type="button" class="btn btn-sm btn-outline-danger js-delete-btn" data-entity="'.$p->code.'" title="Eliminar"><i class="ti ti-trash"></i></button>'
-                    .'</form>'
-                    .'</div>';
-
-                return $html;
-            })
-            ->rawColumns(['product_type_badge', 'status', 'actions', 'cuenta_subcuenta'])
+            ->addColumn('description', fn ($p) => $p->short_name ?: Str::limit($p->technical_description, 90))
+            ->addColumn('cuenta_subcuenta', fn ($p) => $p->subaccounts
+                ->filter(fn ($subaccount) => $subaccount->account)
+                ->map(fn ($subaccount) => $subaccount->account->name.' · '.$subaccount->name)
+                ->values()
+                ->all())
+            ->addColumn('state', fn ($p) => $p->catalogState())
+            ->editColumn('estimated_price', fn ($p) => (float) $p->estimated_price)
+            ->editColumn('rejection_reason', fn ($p) => $p->status === ProductServiceStatus::REJECTED->value ? $p->rejection_reason : null)
+            ->only([
+                'id', 'code', 'description', 'technical_description', 'product_type', 'sat_product_code',
+                'unit_of_measure', 'estimated_price', 'currency_code', 'cuenta_subcuenta', 'state', 'rejection_reason',
+            ])
             ->make(true);
     }
 
@@ -433,23 +389,22 @@ class ProductServiceController extends Controller
     /**
      * Elimina (soft delete) un producto/servicio
      */
-    public function destroy(ProductService $productService): RedirectResponse
+    public function destroy(Request $request, ProductService $productService): RedirectResponse|JsonResponse
     {
+        $this->authorize('delete', $productService);
+
         $usageMessage = $this->usageBlockingMessage($productService);
 
         if ($usageMessage) {
-            return redirect()
-                ->route('products-services.index')
-                ->with('error', $usageMessage);
+            return $this->catalogActionResponse($request, $productService, false, $usageMessage, 'products-services.index');
         }
 
         $productService->deleted_by = Auth::id();
         $productService->save();
         $productService->delete();
 
-        return redirect()
-            ->route('products-services.index')
-            ->with('success', 'Producto/Servicio eliminado correctamente.');
+        return $this->catalogActionResponse($request, $productService, true,
+            'Producto/Servicio eliminado correctamente.', 'products-services.index');
     }
 
     /**
@@ -484,56 +439,54 @@ class ProductServiceController extends Controller
     /**
      * Aprueba un producto/servicio (Administrador del Catálogo)
      */
-    public function approve(ProductService $productService): RedirectResponse
+    public function approve(Request $request, ProductService $productService): RedirectResponse|JsonResponse
     {
+        $this->authorize('manageStatus', $productService);
+
         if ($productService->status !== ProductServiceStatus::PENDING->value) {
-            return redirect()
-                ->route('products-services.show', $productService)
-                ->with('error', 'Solo se pueden aprobar productos en estado Pendiente.');
+            return $this->statusActionResponse($request, $productService, false,
+                'Solo se pueden aprobar productos en estado Pendiente.');
         }
 
         try {
             app(ProductBudgetClassificationService::class)->ensureProductHasBudgetClassification($productService);
             $productService->refresh();
         } catch (\RuntimeException $exception) {
-            return redirect()
-                ->route('products-services.show', $productService)
-                ->with('error', $exception->getMessage());
+            return $this->statusActionResponse($request, $productService, false, $exception->getMessage());
         }
 
         if (! $productService->budgetCedulas()->exists()) {
-            return redirect()
-                ->route('products-services.show', $productService)
-                ->with('error', 'El producto debe tener al menos una subcuenta asignada para ser aprobado.');
+            return $this->statusActionResponse($request, $productService, false,
+                'El producto debe tener al menos una subcuenta asignada para ser aprobado.');
         }
 
-        return DB::transaction(function () use ($productService) {
+        DB::transaction(function () use ($productService) {
             $productService->status = ProductServiceStatus::ACTIVE->value;
-            $productService->is_active = true; // Activar
+            $productService->is_active = true;
             $productService->approved_by = Auth::id();
             $productService->approved_at = now();
             $productService->rejection_reason = null;
             $productService->save();
-
-            return redirect()
-                ->route('products-services.show', $productService)
-                ->with('success', 'Producto/Servicio aprobado correctamente. Ahora está disponible para requisiciones.');
         });
+
+        return $this->statusActionResponse($request, $productService, true,
+            'Producto/Servicio aprobado correctamente. Ahora está disponible para requisiciones.');
     }
 
     /**
      * Rechaza un producto/servicio (Administrador del Catálogo)
      */
-    public function reject(Request $request, ProductService $productService): RedirectResponse
+    public function reject(Request $request, ProductService $productService): RedirectResponse|JsonResponse
     {
+        $this->authorize('manageStatus', $productService);
+
         $request->validate([
             'rejection_reason' => 'required|string|min:10|max:500',
         ]);
 
         if ($productService->status !== ProductServiceStatus::PENDING->value) {
-            return redirect()
-                ->route('products-services.show', $productService)
-                ->with('error', 'Solo se pueden rechazar productos en estado Pendiente.');
+            return $this->statusActionResponse($request, $productService, false,
+                'Solo se pueden rechazar productos en estado Pendiente.');
         }
 
         $productService->status = ProductServiceStatus::REJECTED->value;
@@ -541,9 +494,7 @@ class ProductServiceController extends Controller
         $productService->updated_by = Auth::id();
         $productService->save();
 
-        return redirect()
-            ->route('products-services.show', $productService)
-            ->with('success', 'Producto/Servicio rechazado.');
+        return $this->statusActionResponse($request, $productService, true, 'Producto/Servicio rechazado.');
     }
 
     /**
@@ -551,6 +502,8 @@ class ProductServiceController extends Controller
      */
     public function deactivate(Request $request, ProductService $productService): RedirectResponse|JsonResponse
     {
+        $this->authorize('manageStatus', $productService);
+
         if ($productService->status !== ProductServiceStatus::ACTIVE->value) {
             return $this->statusActionResponse($request, $productService, false,
                 'Solo se pueden desactivar productos en estado Activo.');
@@ -570,6 +523,8 @@ class ProductServiceController extends Controller
      */
     public function reactivate(Request $request, ProductService $productService): RedirectResponse|JsonResponse
     {
+        $this->authorize('manageStatus', $productService);
+
         if ($productService->status !== ProductServiceStatus::INACTIVE->value) {
             return $this->statusActionResponse($request, $productService, false,
                 'Solo se pueden reactivar productos en estado Inactivo.');
@@ -603,13 +558,20 @@ class ProductServiceController extends Controller
      */
     protected function statusActionResponse(Request $request, ProductService $productService, bool $success, string $message): RedirectResponse|JsonResponse
     {
+        return $this->catalogActionResponse($request, $productService, $success, $message, 'products-services.show');
+    }
+
+    protected function catalogActionResponse(Request $request, ProductService $productService, bool $success, string $message, string $redirectRoute): RedirectResponse|JsonResponse
+    {
         if ($request->wantsJson()) {
             return response()->json(['success' => $success, 'message' => $message], $success ? 200 : 422);
         }
 
-        return redirect()
-            ->route('products-services.show', $productService)
-            ->with($success ? 'success' : 'error', $message);
+        $target = $redirectRoute === 'products-services.show'
+            ? redirect()->route($redirectRoute, $productService)
+            : redirect()->route($redirectRoute);
+
+        return $target->with($success ? 'success' : 'error', $message);
     }
 
     /**

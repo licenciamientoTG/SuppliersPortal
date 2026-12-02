@@ -56,14 +56,11 @@ class ProductServiceDatatableTest extends TestCase
             'length' => 50,
             'search' => ['value' => 'visible buscable', 'regex' => 'false'],
             'columns' => [
-                ['data' => 'id', 'name' => 'id', 'searchable' => 'true', 'orderable' => 'true'],
                 ['data' => 'code', 'name' => 'code', 'searchable' => 'true', 'orderable' => 'true'],
-                ['data' => 'product_type_badge', 'name' => 'product_type', 'searchable' => 'true', 'orderable' => 'false'],
-                ['data' => 'technical_description', 'name' => 'technical_description', 'searchable' => 'true', 'orderable' => 'true'],
+                ['data' => 'description', 'name' => 'technical_description', 'searchable' => 'true', 'orderable' => 'true'],
+                ['data' => 'product_type', 'name' => 'product_type', 'searchable' => 'true', 'orderable' => 'true'],
                 ['data' => 'unit_of_measure', 'name' => 'unit_of_measure', 'searchable' => 'true', 'orderable' => 'true'],
-                ['data' => 'estimated_price', 'name' => 'estimated_price', 'searchable' => 'true', 'orderable' => 'true'],
-                ['data' => 'status', 'name' => 'status', 'searchable' => 'false', 'orderable' => 'false'],
-                ['data' => 'actions', 'name' => 'actions', 'searchable' => 'false', 'orderable' => 'false'],
+                ['data' => 'state', 'name' => 'state', 'searchable' => 'false', 'orderable' => 'false'],
             ],
         ]));
 

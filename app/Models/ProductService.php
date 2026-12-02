@@ -194,6 +194,40 @@ class ProductService extends Model
     }
 
     /**
+     * Estados que muestra el catálogo. "Incompleto" no existe en base de datos:
+     * es un producto activo sin subcuenta contable activa, que nadie puede solicitar.
+     */
+    public const CATALOG_STATES = [
+        'PENDING' => 'Pendiente de aprobación',
+        'INCOMPLETE' => 'Incompleto',
+        'ACTIVE' => 'Activo',
+        'INACTIVE' => 'Inactivo',
+        'REJECTED' => 'Rechazado',
+    ];
+
+    public function catalogState(): string
+    {
+        if ($this->status === ProductServiceStatus::ACTIVE->value && ! $this->is_active) {
+            return 'INACTIVE';
+        }
+
+        if ($this->status !== ProductServiceStatus::ACTIVE->value) {
+            return $this->status;
+        }
+
+        $hasActiveSubaccount = $this->relationLoaded('subaccounts')
+            ? $this->subaccounts->contains(fn ($subaccount) => (bool) $subaccount->is_active)
+            : $this->subaccounts()->where('subaccounts.is_active', true)->exists();
+
+        return $hasActiveSubaccount ? 'ACTIVE' : 'INCOMPLETE';
+    }
+
+    public function catalogStateLabel(): string
+    {
+        return self::CATALOG_STATES[$this->catalogState()] ?? $this->status;
+    }
+
+    /**
      * Verifica si está disponible para ser usado en requisiciones.
      */
     public function isAvailableForRequisitions(): bool

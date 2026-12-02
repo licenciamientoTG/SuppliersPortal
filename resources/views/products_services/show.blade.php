@@ -8,10 +8,9 @@
 @endsection
 
 @php
-    $status = App\Enum\ProductServiceStatus::from($productService->status);
-    $statusClass = App\Enum\ProductServiceStatus::badgeClass($status);
-    $isCatalogAdmin = auth()->user()->hasRole('catalog_admin') || auth()->user()->hasRole('superadmin');
-    $isActive = $productService->is_active && $productService->status === 'ACTIVE';
+    $catalogState = $productService->catalogState();
+    $canManageStatus = auth()->user()->can('manageStatus', $productService);
+    $isActive = $catalogState === 'ACTIVE';
 
     $buyers = $access['buyers'];
     $profiles = $access['profiles'];
@@ -25,6 +24,7 @@
 @endphp
 
 @push('styles')
+    @include('products_services.partials.catalog-styles')
     <style>
         .ps-detail dt {
             font-weight: 600;
@@ -37,10 +37,6 @@
 
         .ps-detail dd:last-of-type {
             margin-bottom: 0;
-        }
-
-        .ps-num {
-            font-variant-numeric: tabular-nums;
         }
 
         .ps-access-table td,
@@ -83,14 +79,16 @@
         <div class="card-body d-flex flex-wrap gap-3 align-items-start justify-content-between">
             <div class="me-auto" style="min-width: 0; max-width: 70ch;">
                 <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
-                    <span class="badge bg-{{ $statusClass }}">{{ $productService->statusLabel() }}</span>
-                    <span class="badge bg-{{ $productService->product_type === 'SERVICIO' ? 'info' : 'primary' }}">
-                        {{ $productService->product_type }}
+                    <span class="ps-badge ps-badge--{{ $catalogState }}">{{ $productService->catalogStateLabel() }}</span>
+                    <span class="ps-badge ps-badge--{{ $productService->product_type === 'SERVICIO' ? 'SERVICIO' : 'PRODUCTO' }}">
+                        {{ $productService->product_type === 'SERVICIO' ? 'Servicio' : 'Producto' }}
                     </span>
                     @if ($isActive)
-                        <span class="text-success small"><i class="ti ti-circle-check me-1"></i>Disponible para requisiciones</span>
+                        <span class="small ps-ink--ok"><i class="ti ti-circle-check me-1"></i>Disponible para requisiciones</span>
+                    @elseif ($catalogState === 'INCOMPLETE')
+                        <span class="small ps-ink--warn"><i class="ti ti-alert-triangle me-1"></i>Sin subcuenta activa: nadie puede solicitarlo</span>
                     @else
-                        <span class="text-danger small"><i class="ti ti-circle-x me-1"></i>No disponible para requisiciones</span>
+                        <span class="small ps-ink--bad"><i class="ti ti-circle-x me-1"></i>No disponible para requisiciones</span>
                     @endif
                 </div>
                 <h5 class="mb-1 text-break">{{ $productService->short_name ?: $productService->technical_description }}</h5>
@@ -114,7 +112,7 @@
                     </a>
                 @endif
 
-                @if ($isCatalogAdmin)
+                @if ($canManageStatus)
                     @if ($productService->status === 'PENDING')
                         <form action="{{ route('products-services.approve', $productService) }}" method="POST">
                             @csrf
@@ -247,7 +245,7 @@
                                                         <td>{{ $u->department?->name ?? '—' }}</td>
                                                         <td>
                                                             @foreach ($entry['via'] as $via)
-                                                                <span class="badge {{ $via === 'Asignación directa' ? 'bg-warning-subtle text-warning-emphasis' : 'bg-light text-dark' }} border me-1 mb-1">{{ $via }}</span>
+                                                                <span class="ps-badge {{ $via === 'Asignación directa' ? 'ps-badge--direct' : 'ps-badge--neutral' }} me-1 mb-1">{{ $via }}</span>
                                                             @endforeach
                                                         </td>
                                                     </tr>
