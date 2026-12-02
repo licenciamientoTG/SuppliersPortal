@@ -9,81 +9,11 @@
 
 @push('styles')
     @include('products_services.partials.catalog-styles')
+    @include('partials.list-ui-styles')
     <style>
-        .ps-filters {
-            display: flex;
-            flex-wrap: wrap;
-            gap: .5rem;
-        }
-
-        .ps-chip {
-            display: inline-flex;
-            align-items: center;
-            gap: .4rem;
-            min-height: 2.25rem;
-            padding: .3rem .8rem;
-            border: 1px solid #d3d7dd;
-            border-radius: 999px;
-            background: #fff;
-            color: #343a43;
-            font-size: .8125rem;
-            font-weight: 500;
-            line-height: 1;
-            transition: background-color .15s ease-out, border-color .15s ease-out, color .15s ease-out;
-        }
-
-        .ps-chip:hover {
-            border-color: #9aa3ae;
-            background: #f6f7f9;
-        }
-
-        .ps-chip:focus-visible {
-            outline: 2px solid #188ae2;
-            outline-offset: 2px;
-        }
-
-        .ps-chip[aria-pressed="true"] {
-            background: #2b323b;
-            border-color: #2b323b;
-            color: #fff;
-        }
-
-        .ps-chip .ps-count {
-            min-width: 1.5rem;
-            padding: .15rem .4rem;
-            border-radius: 999px;
-            background: rgba(0, 0, 0, .06);
-            font-size: .75rem;
-            font-weight: 600;
-            text-align: center;
-        }
-
-        .ps-chip[aria-pressed="true"] .ps-count {
-            background: rgba(255, 255, 255, .18);
-        }
-
-        .ps-chip--attention .ps-count {
-            background: #fdebdc;
-            color: #8a3700;
-        }
-
-        .ps-chip--attention[aria-pressed="true"] .ps-count {
-            background: #fdebdc;
-            color: #8a3700;
-        }
-
-        #productsTable td {
-            vertical-align: middle;
-        }
-
         #productsTable .ps-desc {
             min-width: 22ch;
             max-width: 38ch;
-        }
-
-        #productsTable_filter input {
-            width: 20rem;
-            max-width: 100%;
         }
 
         #productsTable .ps-reason {
@@ -93,141 +23,9 @@
             color: #5c6570;
         }
 
-        .ps-actions {
-            display: flex;
-            justify-content: flex-end;
-            gap: .375rem;
-        }
-
-        .ps-actions .btn {
-            min-height: 2rem;
-            display: inline-flex;
-            align-items: center;
-            gap: .25rem;
-        }
-
-        .ps-actions .dropdown-item.text-danger {
-            color: #b42330 !important;
-        }
-
-        .is-loading .dataTables_info {
-            visibility: hidden;
-        }
-
-        /* Debajo de lg cada producto se muestra como tarjeta. */
         @media (max-width: 991.98px) {
-            #productsTable thead {
-                display: none;
-            }
-
-            #productsTable,
-            #productsTable tbody,
-            #productsTable tr,
-            #productsTable td {
-                display: block;
-                width: 100% !important;
-            }
-
-            #productsTable {
-                border: 0;
-            }
-
-            #productsTable tbody tr {
-                display: flex;
-                flex-direction: column;
-                gap: .35rem;
-                margin-bottom: .75rem;
-                padding: .875rem 1rem;
-                border: 1px solid #dcdfe4;
-                border-radius: 12px;
-                background: #fff;
-                box-shadow: 0 1px 2px rgba(16, 24, 40, .05);
-            }
-
-            #productsTable tbody td {
-                display: flex;
-                justify-content: space-between;
-                gap: 1rem;
-                padding: 0;
-                border: 0;
-                text-align: right;
-                background: transparent !important;
-                box-shadow: none !important;
-            }
-
-            #productsTable tbody td::before {
-                content: attr(data-label);
-                flex-shrink: 0;
-                color: #5c6570;
-                font-size: .8125rem;
-                text-align: left;
-            }
-
-            #productsTable tbody td.ps-col-desc {
-                order: -1;
-                text-align: left;
-                font-weight: 600;
-                font-size: .9375rem;
-            }
-
-            #productsTable tbody td.ps-col-desc::before,
-            #productsTable tbody td.ps-col-actions::before,
-            #productsTable tbody td.dataTables_empty::before {
-                content: none;
-            }
-
-            #productsTable tbody td.ps-col-desc .ps-desc {
+            #productsTable .ps-desc {
                 max-width: none;
-            }
-
-            #productsTable tbody td.ps-hide-sm {
-                display: none;
-            }
-
-            #productsTable tbody td.ps-col-actions {
-                margin-top: .4rem;
-                padding-top: .6rem;
-                border-top: 1px solid #eceef1;
-            }
-
-            #productsTable tbody td.dataTables_empty {
-                justify-content: center;
-                text-align: center;
-            }
-
-            .ps-actions {
-                width: 100%;
-            }
-
-            #productsTable_wrapper .dataTables_filter,
-            #productsTable_wrapper .dataTables_filter label {
-                width: 100%;
-                text-align: left;
-            }
-
-            #productsTable_filter label {
-                display: block;
-            }
-
-            #productsTable_filter input {
-                display: block;
-                width: 100%;
-                margin-left: 0 !important;
-                margin-top: .25rem;
-            }
-
-            .ps-actions .btn {
-                min-height: 44px;
-            }
-
-            .ps-actions > a.btn {
-                flex: 1;
-                justify-content: center;
-            }
-
-            .ps-actions .dropdown > .btn {
-                min-width: 44px;
-                justify-content: center;
             }
         }
     </style>
@@ -256,7 +54,7 @@
     </div>
 
     <div class="card">
-        <div class="card-body">
+        <div class="card-body ps-list">
             <div class="d-flex flex-wrap align-items-start justify-content-between gap-3 mb-3">
                 <div class="ps-filters" role="group" aria-label="Filtrar por estado">
                     <button type="button" class="ps-chip" data-state="" aria-pressed="true">
@@ -275,19 +73,19 @@
                     @endforeach
                 </div>
 
-                <a href="{{ route('products-services.create') }}" class="btn btn-primary">
+                <a href="{{ route('products-services.create') }}" class="btn ps-btn-primary">
                     <i class="ti ti-plus me-1"></i>Nuevo producto/servicio
                 </a>
             </div>
 
-            <p id="stateHint" class="small text-muted mb-3 d-none" data-hint-for="INCOMPLETE">
+            <p id="stateHint" class="small ps-hint mb-3 d-none" data-hint-for="INCOMPLETE">
                 <i class="ti ti-info-circle me-1"></i>
                 Productos activos sin subcuenta contable activa. Nadie puede solicitarlos en una requisición hasta
                 que se les asigne una desde <strong>Editar</strong>.
             </p>
 
             <div class="table-responsive">
-                <table id="productsTable" class="table table-hover align-middle w-100 mb-0">
+                <table id="productsTable" class="table table-hover align-middle w-100 mb-0 ps-cards">
                     <thead class="table-light">
                         <tr>
                             <th class="ps-export">Código</th>
@@ -454,7 +252,7 @@
                     }),
                     labelled('Descripción', {
                         data: 'description',
-                        className: 'ps-col-desc',
+                        className: 'ps-col-main',
                         render: (value, type, row) => type === 'display' ?
                             `<div class="ps-desc" title="${esc(row.technical_description)}">${esc(value)}</div>` : value
                     }),

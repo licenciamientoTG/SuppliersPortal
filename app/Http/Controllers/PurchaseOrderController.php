@@ -9,10 +9,12 @@ use App\Models\RequisitionItem;
 use App\Models\User;
 use App\Notifications\ContractPurchaseOrderRejectedNotification;
 use App\Notifications\PurchaseOrderIssuedNotification;
+use App\Policies\ReceivingLocationPolicy;
 use App\Services\ApprovalDecisionService;
 use App\Services\ApprovalDelegationService;
 use App\Services\BudgetAllocationService;
 use App\Services\BudgetImpactSnapshotService;
+use App\Support\PurchaseOrderListStatus;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Barryvdh\DomPDF\PDF as DomPdf;
 use Illuminate\Http\Request;
@@ -75,6 +77,7 @@ class PurchaseOrderController extends Controller
         }
 
         $route = $order instanceof DirectPurchaseOrder ? 'direct-purchase-orders.show' : 'purchase-orders.show';
+
         return redirect()->route($route, $order)->with('success', "{$order->folio} cancelada. El motivo y el responsable quedaron registrados y el presupuesto pendiente fue liberado.");
     }
 
@@ -87,7 +90,12 @@ class PurchaseOrderController extends Controller
         $regularCount = PurchaseOrder::visibleTo(Auth::user())->count();
         $directCount = DirectPurchaseOrder::visibleTo(Auth::user())->count();
 
-        return view('purchase-orders.index', compact('regularCount', 'directCount'));
+        return view('purchase-orders.index', [
+            'regularCount' => $regularCount,
+            'directCount' => $directCount,
+            'regularGroups' => PurchaseOrderListStatus::groupsFor(false),
+            'directGroups' => PurchaseOrderListStatus::groupsFor(true),
+        ]);
     }
 
     /**
@@ -342,78 +350,43 @@ class PurchaseOrderController extends Controller
 
     /**
      * DataTable para Órdenes de Compra REGULARES (Requisición → Cotizaciones → OC)
+     *
+     * Cada fila trae una columna "ui" con lo que pinta el listado (textos sin
+     * HTML, estado agrupado, fecha ordenable y acciones permitidas). La vista
+     * escapa y arma el HTML en el navegador.
      */
     public function datatableRegular(Request $request)
     {
         if ($request->ajax()) {
-            $purchaseOrders = PurchaseOrder::visibleTo($request->user())
+            $user = $request->user();
+            $purchaseOrders = PurchaseOrder::visibleTo($user)
                 ->with(['supplier', 'requisition', 'creator'])
                 ->select('purchase_orders.*');
 
             return DataTables::of($purchaseOrders)
-                ->addIndexColumn()
-                ->addColumn('folio', function ($po) {
-                    return '<span class="fw-bold text-dark">'.$po->folio.'</span>';
-                })
-                ->addColumn('fecha_emision', function ($po) {
-                    return $po->created_at->format('d/m/Y H:i');
-                })
-                ->addColumn('proveedor', function ($po) {
-                    return $po->supplier->company_name ?? 'N/A';
-                })
-                ->addColumn('requisicion', function ($po) {
-                    return '<span class="badge bg-soft-secondary text-secondary">'.
-                        ($po->requisition->folio ?? 'N/A').
-                        '</span>';
-                })
-                ->addColumn('total', function ($po) {
-                    return '<span class="fw-bold text-primary">'.format_money($po->total, $po->currency).'</span>';
-                })
-                ->addColumn('status', function ($po) {
-                    return '<span class="badge bg-'.$po->getStatusBadgeClass().'">'
-                        .$po->getStatusLabel().'</span>';
-                })
-                ->addColumn('actions', function ($po) {
-                    $showUrl = route('purchase-orders.show', $po->id);
-                    $buttons = '
-                        <a href="'.$showUrl.'" class="btn btn-sm btn-outline-primary" title="Ver Detalle">
-                            <i class="ti ti-eye"></i>
-                        </a>
-                    ';
+                ->addColumn('ui', function ($po) use ($user) {
+                    $actions = [['key' => 'show', 'label' => 'Ver detalle', 'url' => route('purchase-orders.show', $po->id)]];
 
                     if ($po->canGeneratePdf()) {
-                        $pdfUrl = route('purchase-orders.pdf.view', $po->id);
-                        $buttons .= '
-                            <a href="'.$pdfUrl.'" target="_blank" rel="noopener" class="btn btn-sm btn-outline-danger ms-1" title="Ver PDF">
-                                <i class="ti ti-file-type-pdf"></i>
-                            </a>
-                        ';
+                        $actions[] = ['key' => 'pdf', 'label' => 'Ver PDF', 'url' => route('purchase-orders.pdf.view', $po->id), 'blank' => true];
                     }
 
-                    if ($po->canBeReceived()) {
-                        $receiveUrl = route('receptions.create', $po->id);
-                        $buttons .= '
-                            <a href="'.$receiveUrl.'" class="btn btn-sm btn-outline-success ms-1" title="Registrar Recepción">
-                                <i class="ti ti-package-import"></i>
-                            </a>
-                        ';
+                    if ($po->canBeReceived() && $this->canReceive($user, $po)) {
+                        $actions[] = ['key' => 'receive', 'label' => 'Registrar recepción', 'url' => route('receptions.create', $po->id)];
                     }
 
-                    if ($po->canBeReactivated() && in_array((int) Auth::id(), self::REACTIVATION_ALLOWED_USER_IDS, true)) {
-                        $reactivateUrl = route('purchase-orders.reactivate', $po->id);
-                        $buttons .= '
-                            <form action="'.$reactivateUrl.'" method="POST" class="d-inline js-reactivate-po-form">
-                                '.csrf_field().'
-                                <button type="submit" class="btn btn-sm btn-outline-dark ms-1" title="Reactivar OC">
-                                    <i class="ti ti-refresh"></i>
-                                </button>
-                            </form>
-                        ';
+                    if ($po->canBeReactivated() && in_array((int) $user->id, self::REACTIVATION_ALLOWED_USER_IDS, true)) {
+                        $actions[] = ['key' => 'reactivate', 'label' => 'Reactivar', 'url' => route('purchase-orders.reactivate', $po->id), 'method' => 'POST'];
                     }
 
-                    return $buttons;
+                    return $this->listRow($po, [
+                        'folio' => $po->folio ?: 'Sin folio',
+                        'requisicion' => $po->requisition?->folio,
+                    ], $actions);
                 })
-                ->rawColumns(['folio', 'requisicion', 'total', 'status', 'actions'])
+                // La vista escapa todo lo que pinta (solo usa "ui"); escapar aquí
+                // también produciría &amp;lt; visibles en nombres con < o &.
+                ->escapeColumns([])
                 ->make(true);
         }
     }
@@ -424,97 +397,67 @@ class PurchaseOrderController extends Controller
     public function datatableDirect(Request $request)
     {
         if ($request->ajax()) {
-            $directOrders = DirectPurchaseOrder::visibleTo($request->user())
+            $user = $request->user();
+            $directOrders = DirectPurchaseOrder::visibleTo($user)
                 ->with(['supplier', 'creator', 'items.costCenter'])
                 ->select('odc_direct_purchase_orders.*');
 
             return DataTables::of($directOrders)
-                ->addIndexColumn()
-                ->addColumn('folio', function ($ocd) {
-                    return '<span class="fw-bold text-dark">'.($ocd->folio ?? 'DRAFT').'</span>';
-                })
-                ->addColumn('fecha_solicitud', function ($ocd) {
-                    return $ocd->created_at->format('d/m/Y H:i');
-                })
-                ->addColumn('proveedor', function ($ocd) {
-                    return $ocd->supplier->company_name ?? 'N/A';
-                })
-                ->addColumn('solicitante', function ($ocd) {
-                    return '<span class="badge bg-soft-info text-info">'.
-                        $ocd->creator->name.
-                        '</span>';
-                })
-                ->addColumn('centro_costo', function ($ocd) {
-                    return $ocd->primaryCostCenterLabel();
-                })
-                ->addColumn('total', function ($ocd) {
-                    return '<span class="fw-bold text-primary">'.format_money($ocd->total, $ocd->currency).'</span>';
-                })
-                ->addColumn('status', function ($ocd) {
-                    return '<span class="badge bg-'.$ocd->getStatusBadgeClass().'">'
-                        .$ocd->getStatusLabel().'</span>';
-                })
-                ->addColumn('actions', function ($ocd) {
-                    $showUrl = route('direct-purchase-orders.show', $ocd->id);
+                ->addColumn('ui', function ($ocd) use ($user) {
+                    $actions = [['key' => 'show', 'label' => 'Ver detalle', 'url' => route('direct-purchase-orders.show', $ocd->id)]];
 
-                    $buttons = '
-                        <a href="'.$showUrl.'" class="btn btn-sm btn-outline-primary" title="Ver Detalle">
-                            <i class="ti ti-eye"></i>
-                        </a>
-                    ';
-
-                    $canEdit = $ocd->status === 'RETURNED' && (int) $ocd->created_by === (int) Auth::id();
-
-                    if ($canEdit) {
-                        $editUrl = route('direct-purchase-orders.edit', $ocd->id);
-                        $buttons .= '
-                            <a href="'.$editUrl.'" class="btn btn-sm btn-outline-warning ms-1" title="Editar">
-                                <i class="ti ti-edit"></i>
-                            </a>
-                        ';
-                    } else {
-                        $buttons .= '
-                            <a class="btn btn-sm btn-outline-warning ms-1 disabled" aria-disabled="true" title="Editar (solo disponible cuando la OCD está Devuelta)">
-                                <i class="ti ti-edit"></i>
-                            </a>
-                        ';
+                    if ($ocd->status === 'RETURNED' && (int) $ocd->created_by === (int) $user->id) {
+                        $actions[] = ['key' => 'edit', 'label' => 'Corregir y reenviar', 'url' => route('direct-purchase-orders.edit', $ocd->id)];
                     }
 
                     if ($ocd->canGeneratePdf()) {
-                        $pdfUrl = route('direct-purchase-orders.pdf.view', $ocd->id);
-                        $buttons .= '
-                            <a href="'.$pdfUrl.'" target="_blank" rel="noopener" class="btn btn-sm btn-outline-danger ms-1" title="Ver PDF">
-                                <i class="ti ti-file-type-pdf"></i>
-                            </a>
-                        ';
+                        $actions[] = ['key' => 'pdf', 'label' => 'Ver PDF', 'url' => route('direct-purchase-orders.pdf.view', $ocd->id), 'blank' => true];
                     }
 
-                    if ($ocd->canBeReceived()) {
-                        $receiveUrl = route('receptions.create-direct', $ocd->id);
-                        $buttons .= '
-                            <a href="'.$receiveUrl.'" class="btn btn-sm btn-outline-success ms-1" title="Registrar Recepción">
-                                <i class="ti ti-package-import"></i>
-                            </a>
-                        ';
+                    if ($ocd->canBeReceived() && $this->canReceive($user, $ocd)) {
+                        $actions[] = ['key' => 'receive', 'label' => 'Registrar recepción', 'url' => route('receptions.create-direct', $ocd->id)];
                     }
 
-                    if ($ocd->canBeReactivated() && in_array((int) Auth::id(), self::REACTIVATION_ALLOWED_USER_IDS, true)) {
-                        $reactivateUrl = route('direct-purchase-orders.reactivate', $ocd->id);
-                        $buttons .= '
-                            <form action="'.$reactivateUrl.'" method="POST" class="d-inline js-reactivate-po-form">
-                                '.csrf_field().'
-                                <button type="submit" class="btn btn-sm btn-outline-dark ms-1" title="Reactivar OCD">
-                                    <i class="ti ti-refresh"></i>
-                                </button>
-                            </form>
-                        ';
+                    if ($ocd->canBeReactivated() && in_array((int) $user->id, self::REACTIVATION_ALLOWED_USER_IDS, true)) {
+                        $actions[] = ['key' => 'reactivate', 'label' => 'Reactivar', 'url' => route('direct-purchase-orders.reactivate', $ocd->id), 'method' => 'POST'];
                     }
 
-                    return $buttons;
+                    return $this->listRow($ocd, [
+                        'folio' => $ocd->folio ?: 'Sin folio',
+                        'solicitante' => $ocd->creator?->name,
+                        'centro_costo' => $ocd->primaryCostCenterLabel(),
+                    ], $actions);
                 })
-                ->rawColumns(['folio', 'solicitante', 'total', 'status', 'actions'])
+                // La vista escapa todo lo que pinta (solo usa "ui"); escapar aquí
+                // también produciría &amp;lt; visibles en nombres con < o &.
+                ->escapeColumns([])
                 ->make(true);
         }
+    }
+
+    /**
+     * Datos comunes de una fila del listado de OC/OCD.
+     */
+    private function listRow(PurchaseOrder|DirectPurchaseOrder $order, array $fields, array $actions): array
+    {
+        return $fields + [
+            'fecha' => $order->created_at?->format('d/m/Y H:i'),
+            'fecha_ts' => $order->created_at?->getTimestamp() ?? 0,
+            'proveedor' => $order->supplier?->company_name,
+            'total' => format_money($order->total, $order->currency),
+            'total_value' => (float) $order->total,
+            'currency' => strtoupper((string) ($order->currency ?: 'MXN')),
+            'state' => PurchaseOrderListStatus::for($order->status),
+            'actions' => $actions,
+        ];
+    }
+
+    /**
+     * Misma regla que aplica ReceptionController al abrir la captura.
+     */
+    private function canReceive(User $user, PurchaseOrder|DirectPurchaseOrder $order): bool
+    {
+        return app(ReceivingLocationPolicy::class)->receiveOrder($user, $order)->allowed();
     }
 
     /**

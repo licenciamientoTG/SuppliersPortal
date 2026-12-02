@@ -65,8 +65,9 @@ class PurchaseOrderPdfViewTest extends TestCase
             ->json('data'))
             ->keyBy('id');
 
-        $this->assertStringContainsString(route('purchase-orders.pdf.view', $issued->id), $rows[$issued->id]['actions']);
-        $this->assertStringContainsString('target="_blank"', $rows[$issued->id]['actions']);
-        $this->assertStringNotContainsString('/pdf/view', $rows[$pending->id]['actions']);
+        $issuedPdf = collect($rows[$issued->id]['ui']['actions'])->firstWhere('key', 'pdf');
+        $this->assertSame(route('purchase-orders.pdf.view', $issued->id), $issuedPdf['url']);
+        $this->assertTrue($issuedPdf['blank']);
+        $this->assertNull(collect($rows[$pending->id]['ui']['actions'])->firstWhere('key', 'pdf'));
     }
 }
