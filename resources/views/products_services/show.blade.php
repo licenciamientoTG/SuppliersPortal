@@ -7,424 +7,501 @@
     <li class="breadcrumb-item active">{{ $productService->code }}</li>
 @endsection
 
+@php
+    $status = App\Enum\ProductServiceStatus::from($productService->status);
+    $statusClass = App\Enum\ProductServiceStatus::badgeClass($status);
+    $isCatalogAdmin = auth()->user()->hasRole('catalog_admin') || auth()->user()->hasRole('superadmin');
+    $isActive = $productService->is_active && $productService->status === 'ACTIVE';
+
+    $buyers = $access['buyers'];
+    $profiles = $access['profiles'];
+    $productSubaccounts = $access['subaccounts'];
+    $activeSubaccounts = $productSubaccounts->where('is_active', true);
+    $blockedCount = $profiles->sum(fn ($p) => $p->blocked_users->count());
+
+    $specifications = is_string($productService->specifications)
+        ? json_decode($productService->specifications, true)
+        : $productService->specifications;
+@endphp
+
+@push('styles')
+    <style>
+        .ps-detail dt {
+            font-weight: 600;
+            color: var(--bs-secondary-color, #6c757d);
+        }
+
+        .ps-detail dd {
+            margin-bottom: .75rem;
+        }
+
+        .ps-detail dd:last-of-type {
+            margin-bottom: 0;
+        }
+
+        .ps-num {
+            font-variant-numeric: tabular-nums;
+        }
+
+        .ps-access-table td,
+        .ps-access-table th {
+            vertical-align: top;
+        }
+
+        .ps-user-list {
+            columns: 2 14rem;
+            column-gap: 1.5rem;
+            padding-left: 0;
+            list-style: none;
+            margin: 0;
+        }
+
+        .ps-user-list li {
+            break-inside: avoid;
+            padding: .125rem 0;
+        }
+    </style>
+@endpush
+
 @section('content')
     @if (session('success'))
         <div class="alert alert-success alert-dismissible fade show" role="alert">
             {{ session('success') }}
-            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Cerrar"></button>
         </div>
     @endif
 
     @if (session('error'))
         <div class="alert alert-danger alert-dismissible fade show" role="alert">
             {{ session('error') }}
-            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Cerrar"></button>
         </div>
     @endif
 
+    {{-- Encabezado: identidad, estado y acciones --}}
+    <div class="card mb-3">
+        <div class="card-body d-flex flex-wrap gap-3 align-items-start justify-content-between">
+            <div class="me-auto" style="min-width: 0; max-width: 70ch;">
+                <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                    <span class="badge bg-{{ $statusClass }}">{{ $productService->statusLabel() }}</span>
+                    <span class="badge bg-{{ $productService->product_type === 'SERVICIO' ? 'info' : 'primary' }}">
+                        {{ $productService->product_type }}
+                    </span>
+                    @if ($isActive)
+                        <span class="text-success small"><i class="ti ti-circle-check me-1"></i>Disponible para requisiciones</span>
+                    @else
+                        <span class="text-danger small"><i class="ti ti-circle-x me-1"></i>No disponible para requisiciones</span>
+                    @endif
+                </div>
+                <h5 class="mb-1 text-break">{{ $productService->short_name ?: $productService->technical_description }}</h5>
+                <div class="text-muted small">
+                    {{ $productService->code }}
+                    @if ($productService->sat_product_code)
+                        · SAT <span class="ps-num">{{ $productService->sat_product_code }}</span>
+                    @endif
+                    · {{ $productService->unit_of_measure }}
+                </div>
+            </div>
+
+            <div class="d-flex flex-wrap gap-2">
+                <a href="{{ route('products-services.index') }}" class="btn btn-light">
+                    <i class="ti ti-arrow-left me-1"></i>Volver al listado
+                </a>
+
+                @if ($productService->status != 'REJECTED')
+                    <a href="{{ route('products-services.edit', $productService) }}" class="btn btn-primary">
+                        <i class="ti ti-edit me-1"></i>Editar
+                    </a>
+                @endif
+
+                @if ($isCatalogAdmin)
+                    @if ($productService->status === 'PENDING')
+                        <form action="{{ route('products-services.approve', $productService) }}" method="POST">
+                            @csrf
+                            <button type="submit" class="btn btn-success">
+                                <i class="ti ti-check me-1"></i>Aprobar
+                            </button>
+                        </form>
+                        <button type="button" class="btn btn-outline-danger" data-bs-toggle="modal"
+                            data-bs-target="#rejectModal">
+                            <i class="ti ti-x me-1"></i>Rechazar
+                        </button>
+                    @elseif ($productService->status === 'ACTIVE')
+                        <form action="{{ route('products-services.deactivate', $productService) }}" method="POST">
+                            @csrf
+                            <button type="submit" class="btn btn-outline-secondary">
+                                <i class="ti ti-circle-off me-1"></i>Desactivar
+                            </button>
+                        </form>
+                    @elseif ($productService->status === 'INACTIVE')
+                        <form action="{{ route('products-services.reactivate', $productService) }}" method="POST">
+                            @csrf
+                            <button type="submit" class="btn btn-success js-reactivate-btn">
+                                <i class="ti ti-circle-check me-1"></i>Reactivar
+                            </button>
+                        </form>
+                    @endif
+                @endif
+            </div>
+        </div>
+
+        @if ($productService->rejection_reason)
+            <div class="card-body pt-0">
+                <div class="alert alert-danger mb-0">
+                    <strong><i class="ti ti-alert-triangle me-1"></i>Motivo del rechazo:</strong>
+                    {{ $productService->rejection_reason }}
+                </div>
+            </div>
+        @endif
+    </div>
+
     <div class="row">
-        <!-- Columna Principal (izquierda) -->
+        {{-- Columna principal --}}
         <div class="col-lg-8">
-            {{-- Información General --}}
-            <div class="card mb-3">
-                <div class="card-header d-flex justify-content-between align-items-center">
-                    <h5 class="mb-0"><i class="ti ti-package"></i> Información General</h5>
-                    @php
-                        $status = App\Enum\ProductServiceStatus::from($productService->status);
-                        $cls = App\Enum\ProductServiceStatus::badgeClass($status);
-                    @endphp
-                    <span class="badge bg-{{ $cls }} fs-6">{{ $productService->statusLabel() }}</span>
+            {{-- Quién puede comprarlo --}}
+            <div class="card mb-3" id="acceso-compra">
+                <div class="card-header d-flex flex-wrap gap-2 justify-content-between align-items-center">
+                    <h5 class="mb-0"><i class="ti ti-users me-1"></i> Quién puede solicitarlo</h5>
+                    @if ($buyers->isNotEmpty())
+                        <span class="text-muted small ps-num">
+                            {{ $buyers->count() }} {{ $buyers->count() === 1 ? 'usuario' : 'usuarios' }}
+                            · {{ $profiles->count() }} {{ $profiles->count() === 1 ? 'perfil' : 'perfiles' }}
+                        </span>
+                    @endif
                 </div>
                 <div class="card-body">
-                    <div class="row mb-3">
-                        <div class="col-md-3">
-                            <strong>Código:</strong>
+                    @if ($productSubaccounts->isEmpty())
+                        <div class="alert alert-warning mb-0">
+                            <strong>Nadie puede solicitar este producto.</strong>
+                            No tiene subcuentas contables asignadas, y el acceso se otorga por subcuenta.
+                            @if ($productService->status != 'REJECTED')
+                                <a href="{{ route('products-services.edit', $productService) }}" class="alert-link">Asignar subcuentas</a>.
+                            @endif
                         </div>
-                        <div class="col-md-9">
-                            {{ $productService->code }}
+                    @elseif ($activeSubaccounts->isEmpty())
+                        <div class="alert alert-warning mb-0">
+                            <strong>Nadie puede solicitar este producto.</strong>
+                            Todas sus subcuentas contables están inactivas.
                         </div>
-                    </div>
+                    @else
+                        <p class="text-muted small mb-3">
+                            Un usuario puede solicitarlo si pertenece a un perfil presupuestal que incluye alguna de sus
+                            subcuentas (y su departamento está vinculado al perfil), o si tiene la subcuenta asignada directamente.
+                        </p>
 
-                    <div class="row mb-3">
-                        <div class="col-md-3">
-                            <strong>Descripción Técnica:</strong>
-                        </div>
-                        <div class="col-md-9">
-                            <p class="mb-0">{{ $productService->technical_description }}</p>
-                        </div>
-                    </div>
+                        <ul class="nav nav-tabs mb-3" role="tablist">
+                            <li class="nav-item" role="presentation">
+                                <button class="nav-link active" id="tab-buyers" data-bs-toggle="tab"
+                                    data-bs-target="#pane-buyers" type="button" role="tab" aria-controls="pane-buyers"
+                                    aria-selected="true">
+                                    Usuarios <span class="badge bg-light text-dark border ms-1 ps-num">{{ $buyers->count() }}</span>
+                                </button>
+                            </li>
+                            <li class="nav-item" role="presentation">
+                                <button class="nav-link" id="tab-profiles" data-bs-toggle="tab"
+                                    data-bs-target="#pane-profiles" type="button" role="tab" aria-controls="pane-profiles"
+                                    aria-selected="false">
+                                    Perfiles presupuestales <span class="badge bg-light text-dark border ms-1 ps-num">{{ $profiles->count() }}</span>
+                                </button>
+                            </li>
+                        </ul>
 
-                    @if ($productService->rejection_reason)
-                        <div class="row">
-                            <div class="col-12">
-                                <div class="alert alert-danger">
-                                    <strong><i class="ti ti-alert-triangle me-2"></i>Motivo del Rechazo:</strong><br>
-                                    {{ $productService->rejection_reason }}
-                                </div>
+                        <div class="tab-content">
+                            {{-- Usuarios --}}
+                            <div class="tab-pane fade show active" id="pane-buyers" role="tabpanel" aria-labelledby="tab-buyers">
+                                @if ($buyers->isEmpty())
+                                    <div class="text-center text-muted py-4">
+                                        <i class="ti ti-user-off fs-2 d-block mb-2"></i>
+                                        Ningún usuario activo tiene acceso a este producto.
+                                        @if ($blockedCount > 0)
+                                            <div class="small mt-1">Revisa la pestaña de perfiles: hay usuarios asignados cuyo departamento no está vinculado.</div>
+                                        @endif
+                                    </div>
+                                @else
+                                    @if ($buyers->count() > 8)
+                                        <label for="buyer-filter" class="visually-hidden">Buscar usuario</label>
+                                        <input type="search" id="buyer-filter" class="form-control form-control-sm mb-2"
+                                            placeholder="Buscar por nombre, correo o departamento" autocomplete="off">
+                                    @endif
+                                    <div class="table-responsive">
+                                        <table class="table table-sm table-hover align-middle mb-0 ps-access-table" id="buyer-table">
+                                            <thead class="table-light">
+                                                <tr>
+                                                    <th scope="col">Usuario</th>
+                                                    <th scope="col">Departamento</th>
+                                                    <th scope="col">Acceso vía</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                @foreach ($buyers as $entry)
+                                                    @php $u = $entry['user']; @endphp
+                                                    <tr>
+                                                        <td>
+                                                            @if ($canSeeUsers)
+                                                                <a href="{{ route('users.staff.show', $u->id) }}">{{ $u->name }}</a>
+                                                            @else
+                                                                {{ $u->name }}
+                                                            @endif
+                                                            <div class="text-muted small text-break">{{ $u->email }}</div>
+                                                        </td>
+                                                        <td>{{ $u->department?->name ?? '—' }}</td>
+                                                        <td>
+                                                            @foreach ($entry['via'] as $via)
+                                                                <span class="badge {{ $via === 'Asignación directa' ? 'bg-warning-subtle text-warning-emphasis' : 'bg-light text-dark' }} border me-1 mb-1">{{ $via }}</span>
+                                                            @endforeach
+                                                        </td>
+                                                    </tr>
+                                                @endforeach
+                                                <tr class="d-none js-no-match">
+                                                    <td colspan="3" class="text-center text-muted py-3">Ningún usuario coincide con la búsqueda.</td>
+                                                </tr>
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                @endif
+                            </div>
+
+                            {{-- Perfiles --}}
+                            <div class="tab-pane fade" id="pane-profiles" role="tabpanel" aria-labelledby="tab-profiles">
+                                @if ($profiles->isEmpty())
+                                    <div class="text-center text-muted py-4">
+                                        <i class="ti ti-id-badge-off fs-2 d-block mb-2"></i>
+                                        Ningún perfil presupuestal activo incluye las subcuentas de este producto.
+                                        @if ($access['directUsers']->isNotEmpty())
+                                            <div class="small mt-1">El acceso actual proviene solo de asignaciones directas de subcuenta.</div>
+                                        @endif
+                                    </div>
+                                @else
+                                    <div class="vstack gap-3">
+                                        @foreach ($profiles as $profile)
+                                            <section class="border rounded-3 p-3" aria-label="Perfil {{ $profile->name }}">
+                                                <div class="d-flex flex-wrap justify-content-between gap-2 mb-2">
+                                                    <div>
+                                                        <h6 class="mb-0">{{ $profile->name }}</h6>
+                                                        <div class="text-muted small">
+                                                            @if ($profile->linked_departments->isEmpty())
+                                                                <span class="text-danger">Sin departamento activo vinculado</span>
+                                                            @else
+                                                                {{ $profile->linked_departments->pluck('name')->join(', ') }}
+                                                            @endif
+                                                        </div>
+                                                    </div>
+                                                    <span class="text-muted small ps-num">
+                                                        {{ $profile->eligible_users->count() }} con acceso
+                                                    </span>
+                                                </div>
+
+                                                <div class="small mb-2">
+                                                    <span class="text-muted">Lo habilita:</span>
+                                                    @foreach ($profile->subaccounts as $sub)
+                                                        <span class="badge bg-light text-dark border me-1">
+                                                            {{ $sub->account?->name ? $sub->account->name . ' · ' : '' }}{{ $sub->name }}
+                                                        </span>
+                                                    @endforeach
+                                                </div>
+
+                                                @if ($profile->eligible_users->isEmpty())
+                                                    <p class="text-muted small mb-0">Sin usuarios con acceso en este perfil.</p>
+                                                @else
+                                                    <ul class="ps-user-list small">
+                                                        @foreach ($profile->eligible_users as $u)
+                                                            <li>
+                                                                @if ($canSeeUsers)
+                                                                    <a href="{{ route('users.staff.show', $u->id) }}">{{ $u->name }}</a>
+                                                                @else
+                                                                    {{ $u->name }}
+                                                                @endif
+                                                            </li>
+                                                        @endforeach
+                                                    </ul>
+                                                @endif
+
+                                                @if ($profile->blocked_users->isNotEmpty())
+                                                    <div class="alert alert-warning small py-2 mb-0 mt-2">
+                                                        <i class="ti ti-alert-triangle me-1"></i>
+                                                        <strong>{{ $profile->blocked_users->count() }} asignados sin acceso</strong>
+                                                        porque su departamento no está vinculado al perfil:
+                                                        {{ $profile->blocked_users->map(fn ($u) => $u->name . ' (' . ($u->department?->name ?? 'sin departamento') . ')')->join(', ') }}
+                                                    </div>
+                                                @endif
+                                            </section>
+                                        @endforeach
+                                    </div>
+                                @endif
                             </div>
                         </div>
                     @endif
                 </div>
             </div>
 
-            {{-- Información Adicional --}}
+            {{-- Datos del producto --}}
             <div class="card mb-3">
                 <div class="card-header">
-                    <h5 class="mb-0"><i class="ti ti-info-square"></i> Información Adicional</h5>
+                    <h5 class="mb-0"><i class="ti ti-package me-1"></i> Datos del producto</h5>
                 </div>
                 <div class="card-body">
-                    {{-- Tipo --}}
-                    <div class="row mb-3">
-                        <div class="col-md-3">
-                            <strong>Tipo:</strong>
-                        </div>
-                        <div class="col-md-9">
-                            <span class="badge bg-{{ $productService->product_type === 'SERVICIO' ? 'info' : 'primary' }}">
-                                {{ $productService->product_type }}
-                            </span>
-                        </div>
-                    </div>
+                    <dl class="row ps-detail mb-0">
+                        <dt class="col-sm-4">Descripción técnica</dt>
+                        <dd class="col-sm-8">{{ $productService->technical_description }}</dd>
 
-                    {{-- Nombre Corto --}}
-                    @if($productService->short_name)
-                    <div class="row mb-3">
-                        <div class="col-md-3">
-                            <strong>Nombre Corto:</strong>
-                        </div>
-                        <div class="col-md-9">
-                            {{ $productService->short_name }}
-                        </div>
-                    </div>
-                    @endif
+                        @if ($productService->short_name)
+                            <dt class="col-sm-4">Nombre corto</dt>
+                            <dd class="col-sm-8">{{ $productService->short_name }}</dd>
+                        @endif
 
-                    <div class="row mb-3">
-                        <div class="col-md-3">
-                            <strong>Código SAT:</strong>
-                        </div>
-                        <div class="col-md-9">
+                        <dt class="col-sm-4">Código SAT</dt>
+                        <dd class="col-sm-8">
                             @if ($productService->sat_product_code)
-                                <code>{{ $productService->sat_product_code }}</code>
+                                <span class="ps-num">{{ $productService->sat_product_code }}</span>
                             @else
                                 <span class="text-muted">Sin asignar</span>
                             @endif
-                        </div>
-                    </div>
+                        </dd>
 
-                    {{-- Marca y Modelo --}}
-                    @if($productService->brand || $productService->model)
-                    <div class="row mb-3">
-                        <div class="col-md-3">
-                            <strong>Marca / Modelo:</strong>
-                        </div>
-                        <div class="col-md-9">
-                            {{ $productService->brand ?? '—' }} / {{ $productService->model ?? '—' }}
-                        </div>
-                    </div>
-                    @endif
+                        @if ($productService->brand || $productService->model)
+                            <dt class="col-sm-4">Marca / modelo</dt>
+                            <dd class="col-sm-8">{{ $productService->brand ?? '—' }} / {{ $productService->model ?? '—' }}</dd>
+                        @endif
 
-                    {{-- Unidad de Medida --}}
-                    <div class="row mb-3">
-                        <div class="col-md-3">
-                            <strong>Unidad de Medida:</strong>
-                        </div>
-                        <div class="col-md-9">
-                            <span class="badge bg-secondary">{{ $productService->unit_of_measure }}</span>
-                        </div>
-                    </div>
+                        <dt class="col-sm-4">Unidad de medida</dt>
+                        <dd class="col-sm-8">{{ $productService->unit_of_measure }}</dd>
 
-                    {{-- Especificaciones Técnicas (JSON) --}}
-                    @php
-                        $specifications = is_string($productService->specifications) 
-                            ? json_decode($productService->specifications, true) 
-                            : $productService->specifications;
-                    @endphp
+                        @if (!empty($specifications))
+                            <dt class="col-sm-4">Especificaciones</dt>
+                            <dd class="col-sm-8">
+                                <table class="table table-sm table-bordered mb-0">
+                                    @foreach ((array) $specifications as $key => $value)
+                                        <tr>
+                                            <th scope="row" class="fw-semibold text-capitalize w-50">{{ str_replace('_', ' ', $key) }}</th>
+                                            <td>{{ is_array($value) ? json_encode($value) : $value }}</td>
+                                        </tr>
+                                    @endforeach
+                                </table>
+                            </dd>
+                        @endif
 
-                    @if(!empty($specifications))
-                    <div class="row mb-3">
-                        <div class="col-md-3">
-                            <strong>Especificaciones:</strong>
-                        </div>
-                        <div class="col-md-9">
-                            <table class="table table-sm table-bordered">
-                                @foreach((array)$specifications as $key => $value)
-                                    <tr>
-                                        <td class="fw-bold text-capitalize">{{ str_replace('_', ' ', $key) }}</td>
-                                        <td>{{ is_array($value) ? json_encode($value) : $value }}</td>
-                                    </tr>
-                                @endforeach
-                            </table>
-                        </div>
-                    </div>
-                    @endif
+                        @if ($productService->observations)
+                            <dt class="col-sm-4">Observaciones</dt>
+                            <dd class="col-sm-8">{{ $productService->observations }}</dd>
+                        @endif
 
-                    {{-- Observaciones --}}
-                    @if($productService->observations)
-                    <div class="row mb-3">
-                        <div class="col-md-3">
-                            <strong>Observaciones:</strong>
-                        </div>
-                        <div class="col-md-9">
-                            <p class="mb-0">{{ $productService->observations }}</p>
-                        </div>
-                    </div>
-                    @endif
-
-                    {{-- Notas Internas (solo para Compras) --}}
-                    @if($productService->internal_notes && (auth()->user()->hasRole('buyer') || auth()->user()->hasRole('superadmin')))
-                    <div class="row">
-                        <div class="col-md-3">
-                            <strong>Notas Internas:</strong>
-                        </div>
-                        <div class="col-md-9">
-                            <div class="alert alert-warning mb-0">
-                                <i class="ti ti-lock me-2"></i>{{ $productService->internal_notes }}
-                            </div>
-                        </div>
-                    </div>
-                    @endif
+                        @if ($productService->internal_notes && (auth()->user()->hasRole('buyer') || auth()->user()->hasRole('superadmin')))
+                            <dt class="col-sm-4">Notas internas</dt>
+                            <dd class="col-sm-8">
+                                <div class="alert alert-warning mb-0 py-2">
+                                    <i class="ti ti-lock me-1"></i>{{ $productService->internal_notes }}
+                                </div>
+                            </dd>
+                        @endif
+                    </dl>
                 </div>
             </div>
 
             {{-- Auditoría --}}
-            <div class="card">
+            <div class="card mb-3">
                 <div class="card-header">
-                    <h5 class="mb-0"><i class="ti ti-history"></i> Auditoría</h5>
+                    <h5 class="mb-0"><i class="ti ti-history me-1"></i> Auditoría</h5>
                 </div>
                 <div class="card-body">
-                    <div class="row mb-2">
-                        <div class="col-md-3">
-                            <strong>Creado por:</strong>
-                        </div>
-                        <div class="col-md-9">
+                    <dl class="row ps-detail mb-0">
+                        <dt class="col-sm-4">Creado por</dt>
+                        <dd class="col-sm-8">
                             {{ $productService->creator?->name ?? '—' }}
-                            <small class="text-muted">{{ $productService->created_at?->format('d/m/Y H:i') }}</small>
-                        </div>
-                    </div>
+                            <span class="text-muted small ps-num">{{ $productService->created_at?->format('d/m/Y H:i') }}</span>
+                        </dd>
 
-                    @if ($productService->approved_by)
-                        <div class="row mb-2">
-                            <div class="col-md-3">
-                                <strong>Aprobado por:</strong>
-                            </div>
-                            <div class="col-md-9">
+                        @if ($productService->approved_by)
+                            <dt class="col-sm-4">Aprobado por</dt>
+                            <dd class="col-sm-8">
                                 {{ $productService->approver?->name ?? '—' }}
-                                <small class="text-muted">{{ $productService->approved_at?->format('d/m/Y H:i') }}</small>
-                            </div>
-                        </div>
-                    @endif
+                                <span class="text-muted small ps-num">{{ $productService->approved_at?->format('d/m/Y H:i') }}</span>
+                            </dd>
+                        @endif
 
-                    @if ($productService->updated_at && $productService->updated_at != $productService->created_at)
-                        <div class="row">
-                            <div class="col-md-3">
-                                <strong>Última actualización:</strong>
-                            </div>
-                            <div class="col-md-9">
-                                <small class="text-muted">{{ $productService->updated_at?->format('d/m/Y H:i') }}</small>
-                            </div>
-                        </div>
-                    @endif
+                        @if ($productService->updated_at && $productService->updated_at != $productService->created_at)
+                            <dt class="col-sm-4">Última actualización</dt>
+                            <dd class="col-sm-8 ps-num">{{ $productService->updated_at?->format('d/m/Y H:i') }}</dd>
+                        @endif
+                    </dl>
                 </div>
             </div>
         </div>
 
-        <!-- Columna Lateral (derecha) -->
+        {{-- Columna lateral --}}
         <div class="col-lg-4">
-            {{-- Estado Activo/Inactivo --}}
-            <div class="card mb-3">
-                <div class="card-body">
-                    <div class="d-flex justify-content-between align-items-center">
-                        <strong>Disponible para Requisiciones:</strong>
-                        @if($productService->is_active && $productService->status === 'ACTIVE')
-                            <span class="badge bg-success">
-                                <i class="ti ti-check-circle"></i> SÍ
-                            </span>
-                        @else
-                            <span class="badge bg-danger">
-                                <i class="ti ti-x-circle"></i> NO
-                            </span>
-                        @endif
-                    </div>
-                </div>
-            </div>
-
-            {{-- Información Comercial --}}
+            {{-- Precio y compra --}}
             <div class="card mb-3">
                 <div class="card-header">
-                    <h5 class="mb-0"><i class="ti ti-shopping-cart"></i> Información Comercial</h5>
+                    <h5 class="mb-0"><i class="ti ti-shopping-cart me-1"></i> Precio y compra</h5>
                 </div>
                 <div class="card-body">
-                    {{-- Proveedor Sugerido --}}
-                    @if($productService->defaultVendor)
-                    <div class="row mb-3">
-                        <div class="col-md-4">
-                            <strong>Proveedor Sugerido:</strong>
-                        </div>
-                        <div class="col-md-8">
-                            {{ $productService->defaultVendor->company_name }}
-                            <small class="text-muted">(Sugerencia del catálogo)</small>
+                    <div class="mb-3">
+                        <div class="text-muted small">Precio estimado</div>
+                        <div class="fs-4 fw-semibold ps-num">
+                            ${{ number_format((float) $productService->estimated_price, 2) }}
+                            <span class="fs-6 fw-normal text-muted">{{ $productService->currency_code }}</span>
                         </div>
                     </div>
-                    @endif
 
-                    {{-- Tiempo de Entrega --}}
-                    @if($productService->lead_time_days)
-                    <div class="row mb-3">
-                        <div class="col-md-4">
-                            <strong>Tiempo de Entrega:</strong>
-                        </div>
-                        <div class="col-md-8">
-                            <i class="ti ti-clock me-1"></i>{{ $productService->lead_time_days }} días
-                        </div>
-                    </div>
-                    @endif
+                    <dl class="ps-detail mb-0">
+                        <dt>Proveedor sugerido</dt>
+                        <dd>{{ $productService->defaultVendor?->company_name ?? '—' }}</dd>
 
-                    {{-- Cantidad Mínima / Máxima --}}
-                    @if($productService->minimum_quantity || $productService->maximum_quantity)
-                    <div class="row">
-                        <div class="col-md-4">
-                            <strong>Restricciones de Cantidad:</strong>
-                        </div>
-                        <div class="col-md-8">
-                            @if($productService->minimum_quantity)
-                                <span class="badge bg-info">Mín: {{ $productService->minimum_quantity }}</span>
+                        <dt>Tiempo de entrega</dt>
+                        <dd class="ps-num">{{ $productService->lead_time_days ? $productService->lead_time_days . ' días' : '—' }}</dd>
+
+                        <dt>Cantidad por solicitud</dt>
+                        <dd class="ps-num">
+                            @if ($productService->minimum_quantity || $productService->maximum_quantity)
+                                Mín. {{ $productService->minimum_quantity ?? '—' }} · Máx. {{ $productService->maximum_quantity ?? '—' }}
+                            @else
+                                Sin restricción
                             @endif
-                            @if($productService->maximum_quantity)
-                                <span class="badge bg-warning">Máx: {{ $productService->maximum_quantity }}</span>
-                            @endif
-                        </div>
-                    </div>
-                    @endif
+                        </dd>
+                    </dl>
                 </div>
             </div>
 
-            {{-- Información Financiera --}}
+            {{-- Clasificación presupuestal --}}
             <div class="card mb-3">
                 <div class="card-header">
-                    <h5 class="mb-0"><i class="ti ti-cash"></i> Información Financiera</h5>
+                    <h5 class="mb-0"><i class="ti ti-tags me-1"></i> Clasificación presupuestal</h5>
                 </div>
                 <div class="card-body">
-                    <div class="row mb-3">
-                        <div class="col-6">
-                            <strong>Precio Estimado:</strong>
-                        </div>
-                        <div class="col-6 text-end">
-                            <span class="fs-5">{{ number_format($productService->estimated_price, 2) }}</span>
-                        </div>
-                    </div>
+                    <dl class="ps-detail mb-0">
+                        <dt>Subcuentas contables</dt>
+                        <dd>
+                            @forelse ($productSubaccounts as $sub)
+                                <span class="badge {{ $sub->is_active ? 'bg-light text-dark' : 'bg-light text-muted text-decoration-line-through' }} border me-1 mb-1"
+                                    @unless ($sub->is_active) title="Subcuenta inactiva" @endunless>
+                                    {{ $sub->account?->name ? $sub->account->name . ' · ' : '' }}{{ $sub->name }}
+                                </span>
+                            @empty
+                                <span class="text-danger">Sin asignar</span>
+                            @endforelse
+                        </dd>
 
-                    <div class="row">
-                        <div class="col-6">
-                            <strong>Moneda:</strong>
-                        </div>
-                        <div class="col-6 text-end">
-                            {{ $productService->currency_code }}
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            {{-- Clasificaci�n Presupuestal --}}
-            <div class="card mb-3">
-                <div class="card-header">
-                    <h5 class="mb-0"><i class="ti ti-tags"></i> Clasificaci�n Presupuestal</h5>
-                </div>
-                <div class="card-body">
-
-                    <div class="row mb-2">
-                        <div class="col-5">
-                            <strong>Cuentas:</strong>
-                        </div>
-                        <div class="col-7">
+                        <dt>Cuentas</dt>
+                        <dd>
                             @forelse ($productService->expenseCategories as $category)
                                 <span class="badge bg-light text-dark border me-1 mb-1">[{{ $category->code }}] {{ $category->name }}</span>
                             @empty
-                                Sin clasificar
+                                <span class="text-muted">Sin clasificar</span>
                             @endforelse
-                        </div>
-                    </div>
+                        </dd>
 
-                    <div class="row mb-2">
-                        <div class="col-5">
-                            <strong>Subcuentas:</strong>
-                        </div>
-                        <div class="col-7">
+                        <dt>Cédulas presupuestales</dt>
+                        <dd>
                             @forelse ($productService->budgetCedulas as $cedula)
                                 <span class="badge bg-light text-dark border me-1 mb-1">{{ $cedula->name }}</span>
                             @empty
-                                Sin clasificar
+                                <span class="text-muted">Sin clasificar</span>
                             @endforelse
-                        </div>
-                    </div>
+                        </dd>
 
-                    <div class="row">
-                        <div class="col-5">
-                            <strong>Inventariable:</strong>
-                        </div>
-                        <div class="col-7">
-                            @if ($productService->is_inventoriable)
-                                <span class="badge bg-success">Sí</span>
-                            @else
-                                <span class="badge bg-secondary">No</span>
-                            @endif
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            {{-- Acciones --}}
-            <div class="card">
-                <div class="card-header">
-                    <h5 class="mb-0"><i class="ti ti-tool"></i> Acciones</h5>
-                </div>
-                <div class="card-body">
-                    <a href="{{ route('products-services.index') }}" class="btn btn-light w-100 mb-2">
-                        <i class="ti ti-arrow-left me-2"></i>Volver al Listado
-                    </a>
-
-                    @if ($productService->status != 'REJECTED')
-                        <a href="{{ route('products-services.edit', $productService) }}"
-                            class="btn btn-primary w-100 mb-2">
-                            <i class="ti ti-edit me-2"></i>Editar
-                        </a>
-                    @endif
-
-                    @if (auth()->user()->hasRole('catalog_admin') || auth()->user()->hasRole('superadmin'))
-                        @if ($productService->status === 'PENDING')
-                            <hr>
-                            <form action="{{ route('products-services.approve', $productService) }}" method="POST"
-                                class="mb-2">
-                                @csrf
-                                <button type="submit" class="btn btn-success w-100">
-                                    <i class="ti ti-check me-2"></i>Aprobar
-                                </button>
-                            </form>
-
-                            <button type="button" class="btn btn-warning w-100" data-bs-toggle="modal"
-                                data-bs-target="#rejectModal">
-                                <i class="ti ti-x me-2"></i>Rechazar
-                            </button>
-                        @endif
-
-                        @if ($productService->status === 'ACTIVE')
-                            <hr>
-                            <form action="{{ route('products-services.deactivate', $productService) }}" method="POST">
-                                @csrf
-                                <button type="submit" class="btn btn-secondary w-100">
-                                    <i class="ti ti-circle-off me-2"></i>Desactivar
-                                </button>
-                            </form>
-                        @endif
-
-                        @if ($productService->status === 'INACTIVE')
-                            <hr>
-                            <form action="{{ route('products-services.reactivate', $productService) }}" method="POST">
-                                @csrf
-                                <button type="submit" class="btn btn-success w-100 js-reactivate-btn">
-                                    <i class="ti ti-circle-check me-2"></i>Reactivar
-                                </button>
-                            </form>
-                        @endif
-                    @endif
+                        <dt>Inventariable</dt>
+                        <dd>{{ $productService->is_inventoriable ? 'Sí' : 'No' }}</dd>
+                    </dl>
                 </div>
             </div>
         </div>
@@ -437,12 +514,12 @@
                 <form action="{{ route('products-services.reject', $productService) }}" method="POST">
                     @csrf
                     <div class="modal-header">
-                        <h5 class="modal-title" id="rejectModalLabel">Rechazar Producto/Servicio</h5>
-                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                        <h5 class="modal-title" id="rejectModalLabel">Rechazar producto/servicio</h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
                     </div>
                     <div class="modal-body">
                         <div class="mb-3">
-                            <label for="rejection_reason" class="form-label">Motivo del Rechazo <span
+                            <label for="rejection_reason" class="form-label">Motivo del rechazo <span
                                     class="text-danger">*</span></label>
                             <textarea class="form-control" id="rejection_reason" name="rejection_reason" rows="4" required minlength="10"
                                 maxlength="500" placeholder="Explica claramente el motivo del rechazo..."></textarea>
@@ -451,7 +528,7 @@
                     </div>
                     <div class="modal-footer">
                         <button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancelar</button>
-                        <button type="submit" class="btn btn-warning">Rechazar</button>
+                        <button type="submit" class="btn btn-danger">Rechazar</button>
                     </div>
                 </form>
             </div>
@@ -481,6 +558,20 @@
             }).then((result) => {
                 if (result.isConfirmed) form.submit();
             });
+        });
+
+        $(document).on('input', '#buyer-filter', function() {
+            const term = this.value.trim().toLowerCase();
+            const rows = $('#buyer-table tbody tr').not('.js-no-match');
+            let visible = 0;
+
+            rows.each(function() {
+                const match = !term || this.textContent.toLowerCase().includes(term);
+                this.classList.toggle('d-none', !match);
+                if (match) visible++;
+            });
+
+            $('#buyer-table .js-no-match').toggleClass('d-none', visible > 0);
         });
     </script>
 @endpush

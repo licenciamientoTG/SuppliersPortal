@@ -275,7 +275,11 @@ class ProductServiceController extends Controller
             'budgetCedulas',
         ]);
 
-        return view('products_services.show', compact('productService'));
+        $access = app(\App\Services\BudgetAccessService::class)->buyersForProduct($productService);
+        $canSeeUsers = app(\App\Services\ModuleAccessService::class)
+            ->userCanAccessModule(auth()->user(), 'staff_users');
+
+        return view('products_services.show', compact('productService', 'access', 'canSeeUsers'));
     }
 
     /**
