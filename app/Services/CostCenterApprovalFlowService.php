@@ -106,6 +106,17 @@ class CostCenterApprovalFlowService
         $items = $approvable instanceof DirectPurchaseOrder
             ? $approvable->items()->with('costCenter.responsible')->get()
             : $approvable->requisition->items()->with('costCenter.responsible')->get();
+
+        $specialApprover = app(ExpenseCategoryApproverOverrideService::class)->approverFor($items);
+        $specialCostCenter = $items->first()?->costCenter;
+        if ($specialApprover && $specialCostCenter) {
+            return [[
+                'center' => $specialCostCenter,
+                'manager' => $specialApprover,
+                'resolution' => ['user' => $specialApprover, 'source' => 'EXPENSE_SUBCATEGORY'],
+            ]];
+        }
+
         $amount = (float) $approvable->total;
         $centers = $items->pluck('costCenter')->filter()->unique('id');
 

@@ -232,7 +232,11 @@ class DirectPurchaseOrderController extends Controller
 
             abort_unless($this->approvalDelegations->canAct(Auth::user(), $principalId), 403);
 
-            if (! $this->hasActiveBudgetReservation($directPurchaseOrder)) {
+            if (! $this->hasActiveBudgetReservation($directPurchaseOrder)
+                && $directPurchaseOrder->budget_reserved_at
+                && ! $directPurchaseOrder->budget_released_at) {
+                $this->budgetAllocationService->restoreDirectPurchaseOrderCommitmentTrace($directPurchaseOrder);
+            } elseif (! $this->hasActiveBudgetReservation($directPurchaseOrder)) {
                 $this->ensureBudgetAvailability($directPurchaseOrder);
                 $this->budgetAllocationService->reserveDirectPurchaseOrder($directPurchaseOrder);
             }

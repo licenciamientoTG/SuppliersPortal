@@ -193,6 +193,49 @@ class BudgetAllocationService
         });
     }
 
+    /**
+     * Rebuilds missing audit rows for a reservation already reflected in the
+     * budget distribution. This deliberately does not change distribution
+     * balances, so approving the order cannot reserve its amount twice.
+     */
+    public function restoreDirectPurchaseOrderCommitmentTrace(DirectPurchaseOrder $order): void
+    {
+        if (! $order->budget_reserved_at || $order->budget_released_at) {
+            throw new RuntimeException('La OCD no tiene una reserva presupuestal activa que se pueda reconciliar.');
+        }
+
+        DB::transaction(function () use ($order): void {
+            foreach ($this->getOrderBudgetLines($order) as $line) {
+                $existing = $this->findCommitmentsForLine($order, $line)
+                    ->where('status', '!=', 'RELEASED');
+
+                if ($existing->isNotEmpty()) {
+                    continue;
+                }
+
+                if ($line['budget_type'] === 'ANNUAL') {
+                    $position = $this->checkAvailability(
+                        (int) $line['cost_center_id'],
+                        (int) $line['year'],
+                        (int) $line['month'],
+                        (int) $line['expense_category_id'],
+                        0,
+                        $line['budget_cedula_id'] ?? null,
+                    );
+
+                    if ((float) ($position['committed_amount'] ?? 0) + self::EPSILON < (float) $line['amount']) {
+                        throw new RuntimeException('La reserva indicada por la OCD no coincide con el saldo comprometido. No se modificó el presupuesto.');
+                    }
+                }
+
+                $commitment = new BudgetCommitment;
+                $this->fillCommitment($commitment, $order, $line, 'COMMITTED', $line['budget_cedula_id'] ?? null, (float) $line['amount']);
+                $commitment->committed_at = $order->budget_reserved_at;
+                $commitment->save();
+            }
+        });
+    }
+
     public function releaseQuotationSummary(QuotationSummary $summary): void
     {
         DB::transaction(function () use ($summary) {

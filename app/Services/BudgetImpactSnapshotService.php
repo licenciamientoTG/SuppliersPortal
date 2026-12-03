@@ -207,9 +207,14 @@ class BudgetImpactSnapshotService
                 return collect($line)->except([
                     'assigned_raw', 'committed_raw', 'available_raw', 'requested_raw',
                     'cost_center_id', 'expense_category_id', 'budget_cedula_id',
-                ])->put('committed_components', $components
-                    ->map(fn (array $component) => collect($component)->except('raw_amount')->all())
-                    ->all())->all();
+                ])->put('is_available', (bool) ($line['is_available'] ?? false)
+                    || $components->contains(fn (array $component) => $component['is_current'] && (float) ($component['raw_amount'] ?? 0) + 0.000001 >= (float) ($line['requested_raw'] ?? 0)))
+                    ->put('message', $components->contains(fn (array $component) => $component['is_current'] && (float) ($component['raw_amount'] ?? 0) + 0.000001 >= (float) ($line['requested_raw'] ?? 0))
+                        ? 'La reserva de esta orden ya está incluida en el monto comprometido.'
+                        : ($line['message'] ?? null))
+                    ->put('committed_components', $components
+                        ->map(fn (array $component) => collect($component)->except('raw_amount')->all())
+                        ->all())->all();
             })->all(),
             'assigned_total' => '$'.number_format((float) $lines->sum(fn (array $line) => $line['assigned_raw'] ?? 0), 2),
             'committed_total' => '$'.number_format((float) $lines->sum(fn (array $line) => $line['committed_raw'] ?? 0), 2),

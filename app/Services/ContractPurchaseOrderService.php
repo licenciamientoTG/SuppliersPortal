@@ -80,15 +80,25 @@ class ContractPurchaseOrderService
 
                 if ($requiresApproval) {
                     $requester = $requisition->requester ?? $requisition->creator;
-                    $resolution = $this->authorizerResolutionService->resolveForRequester($requester, $total);
+                    $overrideApprover = app(ExpenseCategoryApproverOverrideService::class)->approverFor($items);
+                    $resolution = $overrideApprover
+                        ? null
+                        : $this->authorizerResolutionService->resolveForRequester($requester, $total);
 
                     $poData += [
                         'status' => 'PENDING_APPROVAL',
-                        'assigned_approver_id' => $resolution['approver_user']->id,
-                        'authorizer_role_id' => $resolution['authorizer_role']->id,
-                        'effective_authorization_limit' => $resolution['effective_limit'],
-                        'approval_chain_snapshot' => json_encode($resolution['chain']),
-                        'resolution_notes' => $resolution['resolution_notes'],
+                        'assigned_approver_id' => $overrideApprover?->id ?? $resolution['approver_user']->id,
+                        'authorizer_role_id' => $resolution['authorizer_role'] ?? null,
+                        'effective_authorization_limit' => $resolution['effective_limit'] ?? null,
+                        'approval_chain_snapshot' => json_encode($resolution['chain'] ?? [[
+                            'user_id' => $overrideApprover->id,
+                            'user_name' => $overrideApprover->name,
+                            'status' => 'eligible',
+                            'source' => 'EXPENSE_SUBCATEGORY',
+                        ]]),
+                        'resolution_notes' => $overrideApprover
+                            ? 'Aprobador asignado por excepción de subcategoría: Gastos de Operacion / Traslado de Valores.'
+                            : $resolution['resolution_notes'],
                     ];
                 } else {
                     $poData += [
