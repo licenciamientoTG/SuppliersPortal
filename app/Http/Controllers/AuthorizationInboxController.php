@@ -11,9 +11,10 @@ class AuthorizationInboxController extends Controller
     {
         abort_unless(
             $request->user()->hasRole('superadmin')
-                || $request->user()->authorizerAssignment()->exists(),
+                || $request->user()->authorizerAssignment()->exists()
+                || $inbox->countFor($request->user()) > 0,
             403,
-            'Solo los autorizadores pueden consultar esta bandeja.'
+            'Solo los autorizadores o usuarios con aprobaciones asignadas pueden consultar esta bandeja.'
         );
 
         return view('authorizations.index', [

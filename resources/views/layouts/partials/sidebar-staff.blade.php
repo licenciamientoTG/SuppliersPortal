@@ -184,7 +184,7 @@
 @if ($showPurchasingSection)
 <li class="side-nav-title">COMPRAS</li>
 
-@if($user?->authorizerAssignment()->exists() || $user?->hasRole('superadmin'))
+@if($user?->authorizerAssignment()->exists() || $pendingApprovalsCount > 0 || $user?->hasRole('superadmin'))
 <li class="side-nav-item">
     <a href="{{ route('authorizations.index') }}"
         class="side-nav-link {{ request()->routeIs('authorizations.*') || request()->routeIs('approval-delegations.*') ? 'active' : '' }}">
