@@ -73,6 +73,7 @@
                             <th>Empresa</th>
                             <th>Departamento</th>
                             <th>Puesto</th>
+                            <th>Fecha de Ingreso</th>
                             <th>Líder</th>
                             <th class="text-center" style="width: 80px;">Activo</th>
                             <th class="text-end" style="width: 110px;">Acciones</th>
@@ -211,6 +212,7 @@
                     { data: 'company',         name: 'company' },
                     { data: 'department',      name: 'department' },
                     { data: 'job_title',       name: 'job_title' },
+                    { data: 'hire_date',       name: 'hire_date',       searchable: false },
                     { data: 'leader',          name: 'leader' },
                     {
                         data: 'is_active',

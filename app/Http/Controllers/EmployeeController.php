@@ -159,7 +159,7 @@ class EmployeeController extends Controller
     {
         $query = Employee::query()
             ->with('user:id,email')
-            ->select(['id', 'employee_number', 'first_name', 'last_name', 'company', 'department', 'job_title', 'leader', 'is_active', 'user_id', 'photo']);
+            ->select(['id', 'employee_number', 'first_name', 'last_name', 'company', 'department', 'job_title', 'hire_date', 'leader', 'is_active', 'user_id', 'photo']);
 
         // Filtros de estado y empresa, compartidos por la tabla y los contadores de usuario.
         $applyBaseFilters = function ($query) use ($request) {
@@ -242,6 +242,7 @@ class EmployeeController extends Controller
                         </span>';
             })
             ->orderColumn('has_user', 'CASE WHEN user_id IS NULL THEN 1 ELSE 0 END $1')
+            ->editColumn('hire_date', fn (Employee $row) => $row->hire_date?->format('d/m/Y') ?? '—')
             ->editColumn('is_active', function (Employee $row) {
                 return $row->is_active === 'SI'
                     ? '<span class="badge bg-success">SI</span>'
