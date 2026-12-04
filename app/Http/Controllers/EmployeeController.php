@@ -242,7 +242,7 @@ class EmployeeController extends Controller
                         </span>';
             })
             ->orderColumn('has_user', 'CASE WHEN user_id IS NULL THEN 1 ELSE 0 END $1')
-            ->editColumn('hire_date', fn (Employee $row) => $row->hire_date?->format('d/m/Y') ?? '—')
+            ->editColumn('hire_date', fn (Employee $row) => $row->hire_date?->format('Y-m-d') ?? '—')
             ->editColumn('is_active', function (Employee $row) {
                 return $row->is_active === 'SI'
                     ? '<span class="badge bg-success">SI</span>'
