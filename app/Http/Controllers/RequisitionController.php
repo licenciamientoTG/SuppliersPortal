@@ -15,6 +15,7 @@ use App\Models\ProductService;
 use App\Models\ReceivingLocation;
 use App\Models\Requisition;
 use App\Models\RequisitionItem;
+use App\Services\QuotationRejectionWorkflowService;
 use App\Support\RequisitionListStatus;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -287,7 +288,11 @@ class RequisitionController extends Controller
      * Cancelar la requisición (solo PENDING o estados activos).
      * Cambia el estado a CANCELLED sin eliminar el registro.
      */
-    public function cancel(Request $request, Requisition $requisition): RedirectResponse
+    public function cancel(
+        Request $request,
+        Requisition $requisition,
+        QuotationRejectionWorkflowService $quotationRejectionWorkflowService,
+    ): RedirectResponse
     {
         $this->authorize('update', $requisition);
 
@@ -309,22 +314,16 @@ class RequisitionController extends Controller
         ]);
 
         try {
-            DB::beginTransaction();
-
-            // Cancelar la requisición
-            $requisition->cancel(
+            $quotationRejectionWorkflowService->cancelRequisitionFromPurchasing(
+                $requisition,
+                Auth::id(),
                 $request->input('cancellation_reason'),
-                Auth::id()
             );
-
-            DB::commit();
 
             return redirect()
                 ->route('requisitions.index')
                 ->with('success', "Requisición {$requisition->folio} cancelada correctamente.");
-        } catch (\Exception $e) {
-            DB::rollBack();
-
+        } catch (Throwable $e) {
             return back()->with('error', 'Error al cancelar la requisición: '.$e->getMessage());
         }
     }
