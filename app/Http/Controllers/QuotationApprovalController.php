@@ -2,11 +2,13 @@
 
 namespace App\Http\Controllers;
 
+use App\Enum\RequisitionStatus;
 use App\Models\BudgetCommitment;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderItem;
 use App\Models\QuotationSummary;
 use App\Models\QuotationSummaryItem;
+use App\Models\Requisition;
 use App\Notifications\QuotationApprovalApprovedNotification;
 use App\Notifications\QuotationApprovalRejectedNotification;
 use App\Services\ApprovalDecisionService;
@@ -53,7 +55,7 @@ class QuotationApprovalController extends Controller
             'requester',
             'currentApprover',
         ])
-            ->pending();
+            ->actionable();
 
         if ($request->filled('summary')) {
             $query->whereKey($request->integer('summary'));
@@ -260,6 +262,11 @@ class QuotationApprovalController extends Controller
 
     public function handle(Request $request, QuotationSummary $summary)
     {
+        if (! QuotationSummary::query()->actionable()->whereKey($summary->id)->exists()) {
+            return redirect()->route('approvals.quotations.index')
+                ->with('warning', 'Esta selección ya no está disponible para autorización.');
+        }
+
         if ($summary->isApproved()) {
             return redirect()
                 ->route('approvals.quotations.index')
@@ -316,9 +323,10 @@ class QuotationApprovalController extends Controller
         $advancedOnly = false;
         try {
             DB::transaction(function () use ($request, &$summary, $principalId, &$advancedOnly) {
+                $requisition = Requisition::query()->lockForUpdate()->findOrFail($summary->requisition_id);
                 $summary = QuotationSummary::query()->lockForUpdate()->findOrFail($summary->id);
 
-                if (! $summary->isPending()) {
+                if ($requisition->status === RequisitionStatus::CANCELLED || ! QuotationSummary::query()->actionable()->whereKey($summary->id)->exists()) {
                     throw ValidationException::withMessages([
                         'authorization' => 'Esta autorización ya fue resuelta por otro integrante.',
                     ]);

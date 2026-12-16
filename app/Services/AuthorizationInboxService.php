@@ -37,7 +37,7 @@ class AuthorizationInboxService
         if (in_array($type, ['all', 'quotation'], true)) {
             $query = QuotationSummary::query()
                 ->with(['rfq', 'requisition', 'selectedSupplier', 'currentApprover'])
-                ->where('approval_status', 'pending')
+                ->actionable()
                 ->whereIn('current_approver_user_id', $principalIds);
             $applyAge($query);
 
@@ -110,7 +110,7 @@ class AuthorizationInboxService
     {
         $principalIds = $this->delegations->accessiblePrincipalIds($user);
 
-        return QuotationSummary::query()->where('approval_status', 'pending')->whereIn('current_approver_user_id', $principalIds)->count()
+        return QuotationSummary::query()->actionable()->whereIn('current_approver_user_id', $principalIds)->count()
             + DirectPurchaseOrder::query()->where('status', 'PENDING_APPROVAL')->whereIn('assigned_approver_id', $principalIds)->count()
             + PurchaseOrder::query()->where('status', 'PENDING_APPROVAL')->whereIn('assigned_approver_id', $principalIds)->count();
     }

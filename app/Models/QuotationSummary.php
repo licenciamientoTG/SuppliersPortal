@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enum\RequisitionStatus;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -196,6 +197,13 @@ class QuotationSummary extends Model
     public function scopePending($query)
     {
         return $query->where('approval_status', 'pending');
+    }
+
+    public function scopeActionable($query)
+    {
+        return $query->pending()
+            ->whereHas('requisition', fn ($requisition) => $requisition->where('status', '!=', RequisitionStatus::CANCELLED->value))
+            ->whereHas('rfq', fn ($rfq) => $rfq->whereNotIn('status', ['CANCELLED', 'REJECTED']));
     }
 
     public function scopeAssignedTo($query, int $userId)

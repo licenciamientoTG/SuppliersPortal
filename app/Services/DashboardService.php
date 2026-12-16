@@ -411,7 +411,7 @@ class DashboardService
                 'requisition:id,folio',
                 'currentApprover:id,name',
             ])
-            ->pending()
+            ->actionable()
             ->assignedTo($user->id);
         $openOrderStatuses = ['ISSUED', 'PARTIALLY_RECEIVED', 'DELIVERED_PENDING_RECEPTION'];
         $pendingDocs = SupplierDocument::query()->where('status', 'pending_review')->count();
@@ -490,7 +490,7 @@ class DashboardService
                 'requisition:id,folio',
                 'requester:id,name',
             ])
-            ->pending()
+            ->actionable()
             ->assignedTo($user->id);
         $directOrders = DirectPurchaseOrder::query()->assignedToApprover($user->id);
         $contractOrders = PurchaseOrder::query()->assignedToApprover($user->id);
@@ -707,7 +707,7 @@ class DashboardService
                 $this->quickAction('director-budget', 'Presupuesto', route('budget_movements.dashboard'), 'ti-chart-bar', 'info'),
             ],
             'kpis' => [
-                $this->kpi('director-approvals', 'Pendientes de aprobacion', QuotationSummary::query()->pending()->count(), 'ti-stamp', 'warning', 'Adjudicaciones pendientes en el sistema.'),
+                $this->kpi('director-approvals', 'Pendientes de aprobacion', QuotationSummary::query()->actionable()->count(), 'ti-stamp', 'warning', 'Adjudicaciones pendientes en el sistema.'),
                 $this->kpi('director-critical-budget', 'Presupuesto critico', $this->criticalBudgetCount(), 'ti-alert-triangle', 'danger', 'Distribuciones con riesgo operativo.'),
                 $this->kpi('director-open-orders', 'Ordenes abiertas', PurchaseOrder::query()->whereIn('status', ['ISSUED', 'PARTIALLY_RECEIVED', 'DELIVERED_PENDING_RECEPTION'])->count() + DirectPurchaseOrder::query()->whereIn('status', ['ISSUED', 'PARTIALLY_RECEIVED', 'DELIVERED_PENDING_RECEPTION'])->count(), 'ti-package-export', 'primary', 'Carga total de ordenes activas.'),
                 $this->kpi('director-active-volume', 'Compras activas', Requisition::query()->whereIn('status', [RequisitionStatus::PENDING->value, RequisitionStatus::IN_QUOTATION->value, RequisitionStatus::QUOTED->value, RequisitionStatus::IN_APPROVAL->value])->count(), 'ti-briefcase', 'info', 'Volumen activo de requisiciones y cotizacion.'),
@@ -722,7 +722,7 @@ class DashboardService
                         [
                             'id' => 'director-current-approvals',
                             'title' => 'Aprobaciones asignadas al usuario actual',
-                            'subtitle' => (string) QuotationSummary::query()->pending()->assignedTo($user->id)->count(),
+                            'subtitle' => (string) QuotationSummary::query()->actionable()->assignedTo($user->id)->count(),
                             'meta' => 'Bandeja personal dentro del flujo de aprobacion.',
                             'badge' => 'Personal',
                             'badge_tone' => 'warning',

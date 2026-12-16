@@ -145,7 +145,7 @@ class ApprovalDelegationService
     {
         return [
             'quotations' => QuotationSummary::query()
-                ->where('approval_status', 'pending')
+                ->actionable()
                 ->where('current_approver_user_id', $principalUserId)
                 ->count(),
             'direct_orders' => DirectPurchaseOrder::query()

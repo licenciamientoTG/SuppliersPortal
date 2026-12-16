@@ -149,6 +149,7 @@ class QuotationRejectionWorkflowService
     public function cancelRequisitionFromPurchasing(Requisition $requisition, int $userId, string $reason): void
     {
         DB::transaction(function () use ($requisition, $userId, $reason) {
+            $requisition = Requisition::query()->lockForUpdate()->findOrFail($requisition->id);
             $requisition->loadMissing([
                 'requester',
                 'rfqs.quotationSummary',

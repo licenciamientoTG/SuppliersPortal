@@ -177,7 +177,7 @@ class NotificationCenterService
                 ->exists(),
             'quotation_approval_request' => QuotationSummary::query()
                 ->whereKey($data['summary_id'] ?? null)
-                ->where('approval_status', 'pending')
+                ->actionable()
                 ->exists(),
             'new_direct_purchase_order', 'contract_po_pending_approval' => $this->pendingOrderExists($data),
             'financial_provision_pending_invoice' => FinancialProvision::query()
