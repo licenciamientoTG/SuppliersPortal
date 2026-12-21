@@ -224,6 +224,7 @@
                     </tr>
                 </thead>
                 <tbody>
+                    @php($hasNonInventoryApproval = $purchaseOrder->approvalSteps()->where('source', \App\Services\CostCenterApprovalFlowService::NON_INVENTORY)->exists())
                     <?php foreach ($purchaseOrder->items as $index => $item) { ?>
                         <?php
                             $requisitionItem = $item->requisitionItem;
@@ -236,6 +237,9 @@
                             <td>{{ $index + 1 }}</td>
                             <td>
                                 <div class="fw-semibold">{{ $item->description }}</div>
+                                @if($hasNonInventoryApproval)
+                                    <small class="text-muted">{{ $requisitionItem?->budget_exempt_non_inventory === true ? 'Autoriza Maribel García' : 'Autoriza el responsable habitual' }}</small>
+                                @endif
                                 @if ($requisitionItem?->notes)
                                     <div class="small text-primary mt-1"><i class="ti ti-note me-1"></i><strong>Nota para proveedor:</strong> {!! nl2br(e($requisitionItem->notes)) !!}</div>
                                 @endif

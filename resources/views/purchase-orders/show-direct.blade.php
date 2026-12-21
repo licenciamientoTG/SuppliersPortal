@@ -426,6 +426,10 @@
                      IMPACTO PRESUPUESTAL
                 ═══════════════════════════════════════════════ --}}
                 <section class="ocd-budget-impact mb-4">
+                    @php($currentApprovalStep = $ocd->approvalSteps()->where('status', 'PENDING')->orderBy('step_order')->first())
+                    @if($currentApprovalStep && $ocd->approvalSteps()->where('source', \App\Services\CostCenterApprovalFlowService::NON_INVENTORY)->exists())
+                        <div class="alert alert-info py-2">{{ $currentApprovalStep->source === \App\Services\CostCenterApprovalFlowService::NON_INVENTORY ? 'Etapa actual: partidas no inventariables.' : 'Etapa actual: partidas inventariables del centro asignado.' }}</div>
+                    @endif
                     <div class="d-flex justify-content-between align-items-center gap-2 flex-wrap mb-3">
                         <span class="ocd-budget-heading">Impacto presupuestal</span>
                         <small class="text-success fw-semibold">
@@ -533,11 +537,15 @@
                             </tr>
                         </thead>
                         <tbody>
+                            @php($hasNonInventoryApproval = $ocd->approvalSteps()->where('source', \App\Services\CostCenterApprovalFlowService::NON_INVENTORY)->exists())
                             @foreach($ocd->items as $index => $item)
                                 <tr>
                                     <td class="text-center small">{{ $index + 1 }}</td>
                                     <td>
                                         <span class="fw-semibold text-dark d-block">{{ $item->description }}</span>
+                                        @if($hasNonInventoryApproval)
+                                            <small class="text-muted d-block">{{ $item->budget_exempt_non_inventory === true ? 'Autoriza Maribel García' : 'Autoriza el responsable habitual' }}</small>
+                                        @endif
                                         @if($item->sku)
                                             <small class="text-muted"><i class="ti ti-barcode me-1"></i>{{ $item->sku }}</small>
                                         @endif

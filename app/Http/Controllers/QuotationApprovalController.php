@@ -280,6 +280,7 @@ class QuotationApprovalController extends Controller
         }
 
         $principalId = (int) $summary->current_approver_user_id;
+        $expectedStepId = $summary->approvalSteps()->where('status', 'PENDING')->orderBy('step_order')->value('id');
 
         // superadmin puede autorizar/rechazar cualquier seleccion pendiente.
         abort_unless(
@@ -322,7 +323,7 @@ class QuotationApprovalController extends Controller
 
         $advancedOnly = false;
         try {
-            DB::transaction(function () use ($request, &$summary, $principalId, &$advancedOnly) {
+            DB::transaction(function () use ($request, &$summary, $principalId, $expectedStepId, &$advancedOnly) {
                 $requisition = Requisition::query()->lockForUpdate()->findOrFail($summary->requisition_id);
                 $summary = QuotationSummary::query()->lockForUpdate()->findOrFail($summary->id);
 
@@ -330,6 +331,11 @@ class QuotationApprovalController extends Controller
                     throw ValidationException::withMessages([
                         'authorization' => 'Esta autorización ya fue resuelta por otro integrante.',
                     ]);
+                }
+
+                if ((int) $summary->current_approver_user_id !== $principalId
+                    || $summary->approvalSteps()->where('status', 'PENDING')->orderBy('step_order')->value('id') !== $expectedStepId) {
+                    throw ValidationException::withMessages(['authorization' => 'La etapa de autorización cambió; actualiza la pantalla.']);
                 }
 
                 abort_unless(
@@ -349,6 +355,17 @@ class QuotationApprovalController extends Controller
                 );
                 $rfq = $summary->rfq;
 
+                $scopedApproval = false;
+                if ($request->status === 'approved' && $summary->approvalSteps()->where('source', CostCenterApprovalFlowService::NON_INVENTORY)->exists()) {
+                    $step = $summary->approvalSteps()->where('status', 'PENDING')->orderBy('step_order')->firstOrFail();
+                    $nonInventoryStep = $step->source === CostCenterApprovalFlowService::NON_INVENTORY;
+                    $this->quotationSummaryItemService->applyApproval($summary, $request->input('items', []),
+                        fn (QuotationSummaryItem $item) => $nonInventoryStep
+                            ? $item->requisitionItem?->budget_exempt_non_inventory === true
+                            : ($item->requisitionItem?->budget_exempt_non_inventory !== true
+                                && ($step->source === 'EXPENSE_SUBCATEGORY' || (int) $item->requisitionItem?->cost_center_id === (int) $step->cost_center_id)));
+                    $scopedApproval = true;
+                }
                 if ($request->status === 'approved' && $summary->approvalSteps()->exists()) {
                     if (! $this->costCenterApprovalFlow->advance($summary, Auth::user(), $request->input('notes'))) {
                         $advancedOnly = true;
@@ -358,7 +375,9 @@ class QuotationApprovalController extends Controller
                 }
 
                 if ($request->status === 'approved') {
-                    $this->quotationSummaryItemService->applyApproval($summary, $request->input('items', []));
+                    if (! $scopedApproval) {
+                        $this->quotationSummaryItemService->applyApproval($summary, $request->input('items', []));
+                    }
                     $summary->load('items.requisitionItem', 'items.rfqResponse');
                     $summary->syncTotalsFromItems();
 
@@ -420,6 +439,12 @@ class QuotationApprovalController extends Controller
             $summary->refresh();
 
             if ($advancedOnly) {
+                try {
+                    app(\App\Services\Rfq\RfqAwardService::class)->notifyQuotationSentForApproval($summary, false);
+                } catch (\Throwable $exception) {
+                    Log::warning('No se pudo notificar la siguiente aprobación de la cotización.', ['exception' => $exception]);
+                }
+
                 return redirect()->route('approvals.quotations.index')
                     ->with('status', 'Aprobación registrada; la cotización avanzó al siguiente responsable.');
             }

@@ -105,17 +105,29 @@ class PurchaseOrderController extends Controller
         PurchaseOrder $purchaseOrder,
         BudgetAllocationService $budgetAllocationService,
         ApprovalDelegationService $approvalDelegations,
-        ApprovalDecisionService $approvalDecisions
+        ApprovalDecisionService $approvalDecisions,
+        \App\Services\CostCenterApprovalFlowService $costCenterApprovalFlow
     ) {
         abort_unless($purchaseOrder->isApproverFor(Auth::user()), 403);
         abort_unless($purchaseOrder->isPendingApproval(), 422, 'La OC no está pendiente de autorización.');
 
         $principalId = (int) $purchaseOrder->assigned_approver_id;
+        $expectedStepId = $purchaseOrder->approvalSteps()->where('status', 'PENDING')->orderBy('step_order')->value('id');
 
-        DB::transaction(function () use (&$purchaseOrder, $budgetAllocationService, $approvalDelegations, $approvalDecisions, $principalId) {
+        $advancedOnly = false;
+        DB::transaction(function () use (&$purchaseOrder, $budgetAllocationService, $approvalDelegations, $approvalDecisions, $principalId, $expectedStepId, $costCenterApprovalFlow, &$advancedOnly) {
             $purchaseOrder = PurchaseOrder::query()->lockForUpdate()->findOrFail($purchaseOrder->id);
             abort_unless($purchaseOrder->isPendingApproval(), 422, 'Esta autorización ya fue resuelta por otro integrante.');
+            abort_unless((int) $purchaseOrder->assigned_approver_id === $principalId, 409, 'La etapa de autorización cambió; actualiza la pantalla.');
+            abort_unless($purchaseOrder->approvalSteps()->where('status', 'PENDING')->orderBy('step_order')->value('id') === $expectedStepId, 409, 'La etapa de autorización cambió; actualiza la pantalla.');
             abort_unless($approvalDelegations->canAct(Auth::user(), $principalId), 403);
+            if ($purchaseOrder->approvalSteps()->where('status', 'PENDING')->exists()) {
+                if (! $costCenterApprovalFlow->advance($purchaseOrder, Auth::user(), null)) {
+                    $advancedOnly = true;
+
+                    return;
+                }
+            }
             $now = now();
 
             $budgetAllocationService->commitOrder($purchaseOrder);
@@ -132,7 +144,9 @@ class PurchaseOrderController extends Controller
                 'action' => 'APPROVED',
                 'approved_at' => $now,
             ]);
-            $approvalDecisions->record($purchaseOrder, $principalId, Auth::user(), 'APPROVED');
+            if (! $purchaseOrder->approvalSteps()->exists()) {
+                $approvalDecisions->record($purchaseOrder, $principalId, Auth::user(), 'APPROVED');
+            }
 
             DB::afterCommit(function () use ($purchaseOrder) {
                 try {
@@ -153,6 +167,26 @@ class PurchaseOrderController extends Controller
                 }
             });
         });
+
+        if ($advancedOnly) {
+            try {
+                $purchaseOrder->refresh()->load('assignedApprover');
+                $principal = $purchaseOrder->assignedApprover;
+                if ($principal) {
+                    foreach ($approvalDelegations->recipientsForPrincipal($principal) as $recipient) {
+                        app(\App\Services\SafeNotificationService::class)->notify(
+                            new \App\Notifications\ContractPurchaseOrderPendingApprovalNotification(
+                                $purchaseOrder, (int) $recipient->id === (int) $principal->id ? null : $principal
+                            ), [$recipient], 'de OC de contrato pendiente de aprobación', $purchaseOrder->folio
+                        );
+                    }
+                }
+            } catch (\Throwable $exception) {
+                \Illuminate\Support\Facades\Log::warning('No se pudo notificar la siguiente aprobación de la OC.', ['exception' => $exception]);
+            }
+
+            return redirect()->route('purchase-orders.show', $purchaseOrder)->with('success', 'Aprobación registrada; la orden avanzó al siguiente responsable.');
+        }
 
         return redirect()->route('purchase-orders.show', $purchaseOrder)
             ->with('success', "OC {$purchaseOrder->folio} autorizada y emitida al proveedor.");

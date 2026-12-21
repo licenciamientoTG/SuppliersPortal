@@ -417,6 +417,7 @@ class ContractRequisitionTest extends TestCase
     public function test_non_inventoriable_contract_requisition_does_not_need_budget(): void
     {
         $user = User::factory()->create();
+        $maribel = User::factory()->create(['email' => 'maribel.garcia@totalgas.com', 'is_active' => true]);
         $company = Company::factory()->create(['is_active' => true]);
         $location = ReceivingLocation::factory()->create(['company_id' => $company->id]);
         $center = CostCenter::factory()->create(['company_id' => $company->id, 'budget_type' => 'ANNUAL', 'status' => 'ACTIVO']);
@@ -435,6 +436,15 @@ class ContractRequisitionTest extends TestCase
 
         $this->assertDatabaseHas('requisition_items', ['product_service_id' => $product->id, 'budget_exempt_non_inventory' => true,
             'expense_category_id' => null, 'budget_cedula_id' => null]);
+        $this->assertDatabaseCount('budget_commitments', 0);
+        $this->assertDatabaseHas('purchase_orders', ['assigned_approver_id' => $maribel->id, 'status' => 'PENDING_APPROVAL']);
+        $order = \App\Models\PurchaseOrder::query()->where('assigned_approver_id', $maribel->id)->firstOrFail();
+        $this->actingAs($maribel);
+        app(\App\Http\Controllers\PurchaseOrderController::class)->approve(
+            $order, app(\App\Services\BudgetAllocationService::class), app(\App\Services\ApprovalDelegationService::class),
+            app(\App\Services\ApprovalDecisionService::class), app(\App\Services\CostCenterApprovalFlowService::class),
+        );
+        $this->assertSame('ISSUED', $order->fresh()->status);
         $this->assertDatabaseCount('budget_commitments', 0);
     }
 

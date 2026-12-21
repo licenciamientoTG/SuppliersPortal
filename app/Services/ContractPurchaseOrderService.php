@@ -61,6 +61,8 @@ class ContractPurchaseOrderService
                 $requiresApproval = $items->contains(
                     fn (RequisitionItem $item) => $item->contract?->isConvenio() ?? false
                 );
+                $hasNonInventory = $items->contains(fn (RequisitionItem $item) => $item->budget_exempt_non_inventory === true);
+                $requiresApproval = $requiresApproval || $hasNonInventory;
 
                 $poData = [
                     'folio' => $this->nextPoFolio(),
@@ -78,7 +80,9 @@ class ContractPurchaseOrderService
                     'created_by' => Auth::id() ?? $requisition->created_by,
                 ];
 
-                if ($requiresApproval) {
+                if ($hasNonInventory) {
+                    $poData += ['status' => 'PENDING_APPROVAL'];
+                } elseif ($requiresApproval) {
                     $requester = $requisition->requester ?? $requisition->creator;
                     $overrideApprover = app(ExpenseCategoryApproverOverrideService::class)->approverFor($items);
                     $resolution = $overrideApprover
@@ -88,7 +92,7 @@ class ContractPurchaseOrderService
                     $poData += [
                         'status' => 'PENDING_APPROVAL',
                         'assigned_approver_id' => $overrideApprover?->id ?? $resolution['approver_user']->id,
-                        'authorizer_role_id' => $resolution['authorizer_role'] ?? null,
+                        'authorizer_role_id' => ($resolution['authorizer_role'] ?? null)?->id,
                         'effective_authorization_limit' => $resolution['effective_limit'] ?? null,
                         'approval_chain_snapshot' => json_encode($resolution['chain'] ?? [[
                             'user_id' => $overrideApprover->id,
@@ -123,6 +127,10 @@ class ContractPurchaseOrderService
                         'iva_amount' => $lineIva,
                         'total' => round($lineSubtotal + $lineIva, 2),
                     ]);
+                }
+
+                if ($hasNonInventory) {
+                    app(CostCenterApprovalFlowService::class)->initialize($po);
                 }
 
                 // El compromiso presupuestal y el aviso al proveedor se difieren a la

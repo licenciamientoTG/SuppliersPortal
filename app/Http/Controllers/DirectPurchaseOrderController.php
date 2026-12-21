@@ -215,6 +215,7 @@ class DirectPurchaseOrderController extends Controller
     {
         abort_unless($directPurchaseOrder->isApproverFor(Auth::user()), 403);
         $principalId = (int) $directPurchaseOrder->assigned_approver_id;
+        $expectedStepId = $directPurchaseOrder->approvalSteps()->where('status', 'PENDING')->orderBy('step_order')->value('id');
 
         if (! $directPurchaseOrder->canBeApproved()) {
             return back()->withErrors(['error' => 'Esta OCD no puede ser aprobada. Estado actual: '.$directPurchaseOrder->getStatusLabel()]);
@@ -228,6 +229,11 @@ class DirectPurchaseOrderController extends Controller
 
             if (! $directPurchaseOrder->canBeApproved()) {
                 throw new \RuntimeException('Esta autorización ya fue resuelta por otro integrante.');
+            }
+
+            if ((int) $directPurchaseOrder->assigned_approver_id !== $principalId
+                || $directPurchaseOrder->approvalSteps()->where('status', 'PENDING')->orderBy('step_order')->value('id') !== $expectedStepId) {
+                throw new \RuntimeException('La etapa de autorización cambió; actualiza la pantalla.');
             }
 
             abort_unless($this->approvalDelegations->canAct(Auth::user(), $principalId), 403);
@@ -247,6 +253,12 @@ class DirectPurchaseOrderController extends Controller
 
             if ($usesCostCenterFlow && ! $this->costCenterApprovalFlow->advance($directPurchaseOrder, Auth::user(), $request->input('comments'))) {
                 DB::commit();
+                try {
+                    $directPurchaseOrder->refresh()->load('assignedApprover');
+                    $this->notifyAssignedApprover($directPurchaseOrder);
+                } catch (\Throwable $exception) {
+                    Log::warning('No se pudo notificar la siguiente aprobación de la OCD.', ['exception' => $exception]);
+                }
 
                 return redirect()->route('direct-purchase-orders.show', $directPurchaseOrder)->with('success', 'Aprobación registrada; la orden avanzó al siguiente responsable.');
             }

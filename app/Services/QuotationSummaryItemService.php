@@ -38,9 +38,9 @@ class QuotationSummaryItemService
         return $summary->items()->with('requisitionItem')->get();
     }
 
-    public function applyApproval(QuotationSummary $summary, array $itemPayload): Collection
+    public function applyApproval(QuotationSummary $summary, array $itemPayload, ?callable $scope = null): Collection
     {
-        return DB::transaction(function () use ($summary, $itemPayload) {
+        return DB::transaction(function () use ($summary, $itemPayload, $scope) {
             $items = $this->ensureItems($summary)->keyBy('id');
             $payload = collect($itemPayload)->keyBy(fn (array $item) => (int) ($item['id'] ?? 0));
 
@@ -50,7 +50,14 @@ class QuotationSummaryItemService
                 ]);
             }
 
+            if ($scope && ! $items->contains(fn ($item) => $scope($item))) {
+                throw ValidationException::withMessages(['items' => 'No hay partidas para esta etapa de autorización; actualiza la solicitud.']);
+            }
+
             foreach ($items as $item) {
+                if ($scope && ! $scope($item)) {
+                    continue;
+                }
                 $linePayload = $payload->get($item->id);
 
                 if (! $linePayload) {

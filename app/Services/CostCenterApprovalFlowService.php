@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\CostCenterApprovalStep;
 use App\Models\DirectPurchaseOrder;
+use App\Models\PurchaseOrder;
 use App\Models\QuotationSummary;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Model;
@@ -11,6 +12,8 @@ use Illuminate\Support\Facades\DB;
 
 class CostCenterApprovalFlowService
 {
+    public const NON_INVENTORY = 'NON_INVENTORY';
+
     /**
      * Indica si el expediente puede resolverse por responsables de centro de costo,
      * sin crear pasos ni modificar el aprobable.
@@ -103,9 +106,66 @@ class CostCenterApprovalFlowService
      */
     private function approvalStepsFor(Model $approvable): array
     {
-        $items = $approvable instanceof DirectPurchaseOrder
-            ? $approvable->items()->with('costCenter.responsible')->get()
-            : $approvable->requisition->items()->with('costCenter.responsible')->get();
+        if ($approvable instanceof DirectPurchaseOrder) {
+            $items = $approvable->items()->with('costCenter.responsible')->get();
+        } elseif ($approvable instanceof PurchaseOrder) {
+            $items = $approvable->items()->with('requisitionItem.costCenter.responsible')->get()->pluck('requisitionItem')->filter();
+        } else {
+            $items = $approvable->rfq->rfqResponses()->where('supplier_id', $approvable->selected_supplier_id)
+                ->where('status', 'SUBMITTED')->where('not_available', false)
+                ->with('requisitionItem.costCenter.responsible')->get()->pluck('requisitionItem')->filter();
+            if ($items->isEmpty()) {
+                $items = $approvable->requisition->items()->with('costCenter.responsible')->get();
+            }
+        }
+
+        $nonInventory = $items->filter(fn ($item) => $item->budget_exempt_non_inventory === true);
+        if ($nonInventory->isNotEmpty()) {
+            $approver = User::query()->whereRaw('LOWER(email) = ?', ['maribel.garcia@totalgas.com'])
+                ->where('is_active', true)->first();
+            if (! $approver) {
+                throw new \RuntimeException('No está disponible la autorizadora de partidas no inventariables.');
+            }
+            $center = $nonInventory->first()->costCenter;
+            if (! $center) {
+                throw new \RuntimeException('La partida no inventariable no tiene centro de costo.');
+            }
+            $steps = [[
+                'center' => $center, 'manager' => $approver,
+                'resolution' => ['user' => $approver, 'source' => self::NON_INVENTORY],
+            ]];
+            $regular = $items->filter(fn ($item) => $item->budget_exempt_non_inventory !== true);
+            if ($regular->isEmpty()) {
+                return $steps;
+            }
+
+            $regularApprover = app(ExpenseCategoryApproverOverrideService::class)->approverFor($regular);
+            if ($regularApprover) {
+                $steps[] = ['center' => $regular->first()->costCenter, 'manager' => $regularApprover,
+                    'resolution' => ['user' => $regularApprover, 'source' => 'EXPENSE_SUBCATEGORY']];
+
+                return $steps;
+            }
+            if ($regular->contains(fn ($item) => ! $item->costCenter)) {
+                throw new \RuntimeException('Una partida inventariable no tiene centro de costo.');
+            }
+            foreach ($regular->pluck('costCenter')->unique('id') as $center) {
+                $manager = $center->responsible;
+                if ($manager) {
+                    $resolution = $this->resolve($manager, (float) $approvable->total);
+                } else {
+                    $manager = $approvable instanceof DirectPurchaseOrder ? $approvable->creator : $approvable->requisition?->requester;
+                    if (! $manager) {
+                        throw new \RuntimeException('No se encontró el solicitante para autorizar las partidas inventariables.');
+                    }
+                    $resolved = app(AuthorizerResolutionService::class)->resolveForRequester($manager, (float) $approvable->total);
+                    $resolution = ['user' => $resolved['approver_user'], 'source' => 'HIERARCHY'];
+                }
+                $steps[] = ['center' => $center, 'manager' => $manager, 'resolution' => $resolution];
+            }
+
+            return $steps;
+        }
 
         $specialApprover = app(ExpenseCategoryApproverOverrideService::class)->approverFor($items);
         $specialCostCenter = $items->first()?->costCenter;

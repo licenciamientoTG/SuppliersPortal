@@ -129,6 +129,16 @@ class PurchaseOrder extends Model
         return $this->morphMany(ApprovalDecision::class, 'approvable');
     }
 
+    public function approvalSteps(): MorphMany
+    {
+        return $this->morphMany(CostCenterApprovalStep::class, 'approvable')->where('status', '!=', CostCenterApprovalStep::SUPERSEDED);
+    }
+
+    public function approvalStepHistory(): MorphMany
+    {
+        return $this->morphMany(CostCenterApprovalStep::class, 'approvable');
+    }
+
     public function isPendingApproval(): bool
     {
         return $this->status === 'PENDING_APPROVAL';

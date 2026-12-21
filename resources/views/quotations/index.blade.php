@@ -35,6 +35,8 @@
                             @forelse($pendingApprovals as $summary)
                                 @php
                                     $summaryItems = $summary->items;
+                                    $scoped = $summary->approvalSteps()->where('source', \App\Services\CostCenterApprovalFlowService::NON_INVENTORY)->exists();
+                                    $currentStep = $scoped ? $summary->approvalSteps()->where('status', 'PENDING')->orderBy('step_order')->first() : null;
                                     $itemsJson = $summaryItems->map(fn ($item) => [
                                         'id' => $item->id,
                                         'desc' => $item->requisitionItem->description ?? 'Sin descripcion',
@@ -45,6 +47,9 @@
                                         'price' => number_format((float) $item->unit_price, 2),
                                         'total' => number_format((float) $item->total, 2),
                                         'notes' => $item->approver_notes,
+                                        'editable' => ! $scoped || ($currentStep && ($currentStep->source === \App\Services\CostCenterApprovalFlowService::NON_INVENTORY
+                                            ? $item->requisitionItem?->budget_exempt_non_inventory === true
+                                            : ($item->requisitionItem?->budget_exempt_non_inventory !== true && ($currentStep->source === 'EXPENSE_SUBCATEGORY' || (int) $item->requisitionItem?->cost_center_id === (int) $currentStep->cost_center_id)))),
                                     ])->values()->toJson();
                                 @endphp
                                 <tr>
@@ -427,7 +432,7 @@
         let itemsHtml = '';
         (data.items || []).forEach((item, index) => {
             const quotedQty = Number(item.quotedQty || 0);
-            const approvedQty = Number(item.approvedQty || quotedQty);
+            const approvedQty = Number(item.approvedQty ?? quotedQty);
             const unitPrice = Number(item.unitPrice || 0);
             const ivaRate = Number(item.ivaRate || 0);
 
@@ -444,6 +449,7 @@
                             value="${approvedQty.toFixed(3)}"
                             min="0"
                             max="${quotedQty}"
+                            ${item.editable ? '' : 'readonly'}
                             step="0.001">
                     </td>
                     <td style="min-width: 220px;">
@@ -451,6 +457,7 @@
                             name="items[${index}][approver_notes]"
                             value="${item.notes || ''}"
                             maxlength="1000"
+                            ${item.editable ? '' : 'readonly'}
                             placeholder="Obligatorio si reduces">
                     </td>
                     <td class="text-end">$${item.price}</td>

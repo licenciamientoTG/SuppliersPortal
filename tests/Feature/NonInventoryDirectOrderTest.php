@@ -23,7 +23,7 @@ class NonInventoryDirectOrderTest extends TestCase
     {
         $this->withoutMiddleware();
         $user = User::factory()->create();
-        $approver = User::factory()->create();
+        $approver = User::factory()->create(['email' => 'maribel.garcia@totalgas.com', 'is_active' => true]);
         $company = Company::factory()->create();
         $center = CostCenter::factory()->create(['company_id' => $company->id, 'status' => 'ACTIVO', 'budget_type' => 'ANNUAL']);
         $user->costCenters()->attach($center->id, ['is_active' => true, 'created_by' => $user->id]);
@@ -34,9 +34,6 @@ class NonInventoryDirectOrderTest extends TestCase
         $this->instance(AuthorizerResolutionService::class, Mockery::mock(AuthorizerResolutionService::class, function ($mock) use ($approver, $role) {
             $mock->shouldReceive('resolveForDirectPurchaseOrder')->andReturn(['approver_user' => $approver,
                 'authorizer_role' => $role, 'effective_limit' => 500000, 'chain' => [], 'resolution_notes' => null]);
-        }));
-        $this->instance(\App\Services\CostCenterApprovalFlowService::class, Mockery::mock(\App\Services\CostCenterApprovalFlowService::class, function ($mock) {
-            $mock->shouldReceive('initialize')->andReturn(false);
         }));
 
         $this->actingAs($user)->post(route('direct-purchase-orders.store'), [
