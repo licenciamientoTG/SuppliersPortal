@@ -76,13 +76,13 @@ class SaveRequisitionRequest extends FormRequest
             ],
 
             'items.*.expense_category_id' => [
-                'required',
+                'nullable',
                 'integer',
                 'exists:expense_categories,id',
             ],
 
             'items.*.budget_cedula_id' => [
-                'required',
+                'nullable',
                 'integer',
                 'exists:budget_cedulas,id',
             ],
@@ -243,7 +243,13 @@ class SaveRequisitionRequest extends FormRequest
                     ? (int) ($requisition->created_at?->year ?? date('Y'))
                     : (int) date('Y');
 
-                if ($costCenter && ! $costCenter->hasAnnualBudget($fiscalYear)) {
+                $allExempt = ! $isUpdate && collect($this->items ?? [])->isNotEmpty()
+                    && collect($this->items)->every(function ($item) {
+                        $product = ProductService::find($item['product_service_id'] ?? null);
+
+                        return $product && $product->is_inventoriable === false;
+                    });
+                if (! $allExempt && $costCenter && ! $costCenter->hasAnnualBudget($fiscalYear)) {
                     $validator->errors()->add(
                         'cost_center_id',
                         'El centro de costos no tiene presupuesto asignado para el año fiscal (RN-004).'
@@ -292,8 +298,11 @@ class SaveRequisitionRequest extends FormRequest
                     $expenseCategoryId = (int) ($item['expense_category_id'] ?? 0);
                     $budgetCedulaId = (int) ($item['budget_cedula_id'] ?? 0);
                     $itemCostCenterId = (int) ($item['cost_center_id'] ?? 0);
+                    $product = ProductService::find($item['product_service_id'] ?? null);
+                    // Legacy edit requests retain their original budget treatment.
+                    $exempt = ! $isUpdate && $product && $product->is_inventoriable === false;
 
-                    if (! $expenseCategoryId || ! $budgetCedulaId || ! $itemCostCenterId) {
+                    if (! $itemCostCenterId) {
                         continue;
                     }
 
@@ -319,6 +328,15 @@ class SaveRequisitionRequest extends FormRequest
                             "items.{$index}.cost_center_id",
                             'El centro de costo de la partida no pertenece a la compañía de la requisición.'
                         );
+
+                        continue;
+                    }
+
+                    if ($exempt) {
+                        continue;
+                    }
+                    if (! $expenseCategoryId || ! $budgetCedulaId) {
+                        $validator->errors()->add("items.{$index}.budget_cedula_id", 'La cuenta y subcuenta son obligatorias.');
 
                         continue;
                     }

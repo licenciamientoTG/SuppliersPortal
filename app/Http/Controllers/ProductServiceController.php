@@ -632,7 +632,7 @@ class ProductServiceController extends Controller
             ->select([
                 'id', 'code', 'technical_description', 'short_name', 'product_type',
                 'brand', 'model', 'unit_of_measure', 'estimated_price', 'currency_code',
-                'default_vendor_id', 'minimum_quantity', 'maximum_quantity', 'lead_time_days',
+                'default_vendor_id', 'minimum_quantity', 'maximum_quantity', 'lead_time_days', 'is_inventoriable',
             ])
             ->with([
                 'defaultVendor:id,first_name,last_name,company_name',
@@ -645,7 +645,8 @@ class ProductServiceController extends Controller
             ]);
 
         $allowedSubaccounts = app(BudgetAccessService::class)->subaccountIdsFor($user);
-        $query->withAllowedSubaccounts($allowedSubaccounts);
+        $query->where(fn ($q) => $q->where('is_inventoriable', false)
+            ->orWhere(fn ($q) => $q->withAllowedSubaccounts($allowedSubaccounts)));
 
         // Búsqueda por término (para Select2)
         if ($request->has('search') && $request->search) {
@@ -690,8 +691,8 @@ class ProductServiceController extends Controller
                     $expenseCategories,
                 );
 
-                if (! $budgetClassification
-                    || ! $allowedSubaccounts->contains($budgetClassification['subaccount_id'])) {
+                if ($p->is_inventoriable !== false && (! $budgetClassification
+                    || ! $allowedSubaccounts->contains($budgetClassification['subaccount_id']))) {
                     return null;
                 }
 
@@ -712,6 +713,7 @@ class ProductServiceController extends Controller
                     'maximum_quantity' => $p->maximum_quantity ? (float) $p->maximum_quantity : null,
                     'lead_time_days' => $p->lead_time_days,
                     'budget_classification' => $budgetClassification,
+                    'is_inventoriable' => $p->is_inventoriable,
                 ];
             })->filter()->values(),
             'pagination' => [

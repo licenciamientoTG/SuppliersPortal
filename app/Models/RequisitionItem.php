@@ -30,6 +30,7 @@ class RequisitionItem extends Model
         'suggested_vendor_id',
         'notes',
         'es_inventariable',
+        'budget_exempt_non_inventory',
 
         // Contratos comerciales
         'contract_id',
@@ -48,6 +49,7 @@ class RequisitionItem extends Model
         'cost_center_id' => 'integer',
         'quantity' => 'decimal:3',
         'es_inventariable' => 'boolean',
+        'budget_exempt_non_inventory' => 'boolean',
         'estimated_amount' => 'decimal:2',
     ];
 
@@ -146,8 +148,8 @@ class RequisitionItem extends Model
     public function isValid(): bool
     {
         return ! empty($this->product_service_id)
-            && ! empty($this->expense_category_id)
-            && ! empty($this->budget_cedula_id)
+            && ($this->budget_exempt_non_inventory === true
+                || (! empty($this->expense_category_id) && ! empty($this->budget_cedula_id)))
             && ! empty($this->cost_center_id)
             && $this->quantity > 0;
     }

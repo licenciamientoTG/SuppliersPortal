@@ -157,6 +157,9 @@
 @endmoduleAccess
 
 @moduleAccess('reports')
+@role('report_viewer')
+<li class="side-nav-item"><a href="{{ route('non-inventory-orders-report.index') }}" class="side-nav-link"><span class="menu-icon"><i class="ti ti-report-money"></i></span><span class="menu-text">Compras no inventariables</span></a></li>
+@endrole
 <li class="side-nav-item">
     <a href="{{ route('reports.index') }}" class="side-nav-link {{ $openReports ? 'active' : '' }}">
         <span class="menu-icon"><i class="ti ti-report-analytics"></i></span>

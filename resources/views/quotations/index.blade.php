@@ -135,7 +135,7 @@
                         <span>Impacto presupuestal</span>
                         <small id="modal_budget_available_total" class="text-success fw-semibold"></small>
                     </div>
-                    <div class="row g-2 mb-3">
+                    <div class="row g-2 mb-3" id="modal_budget_metrics">
                         <div class="col-6 col-lg-3"><div class="budget-metric"><span>Asignado</span><strong id="modal_budget_assigned_total"></strong></div></div>
                         <div class="col-6 col-lg-3"><div class="budget-metric budget-metric-warning budget-metric-clickable" role="button" tabindex="0" aria-label="Abrir detalle del saldo comprometido"><span>Comprometido</span><strong id="modal_budget_committed_total"></strong><small>Haz clic para ver su composición</small></div></div>
                         <div class="col-6 col-lg-3"><div class="budget-metric budget-metric-success"><span>Disponible</span><strong id="modal_budget_remaining_total"></strong></div></div>
@@ -372,18 +372,22 @@
         $('#modal_justification').text(data.justification || 'Sin justificacion registrada.');
 
         const budget = data.budget || {};
+        $('#modal_budget_metrics').toggle((budget.lines || []).length > 0 || !(budget.non_inventory_items || []).length);
         $('#modal_budget_assigned_total').text(budget.assigned_total || '-');
         $('#modal_budget_committed_total').text(budget.committed_total || '-');
         $('#modal_budget_remaining_total').text(budget.available_total || '-');
         $('#modal_budget_requested_total').text(budget.requested_total || '-');
         $('#modal_budget_available_total').text(
-            budget.has_budget_totals ? `Disponible actual: ${budget.available_total || '-'}` : 'Centro de consumo libre o sin limite'
+            budget.has_budget_totals ? `Disponible actual: ${budget.available_total || '-'}` : ((budget.non_inventory_items || []).length ? 'No inventariable' : 'Centro de consumo libre o sin limite')
         );
         $('#modal_budget_error')
             .toggleClass('d-none', !budget.error)
             .text(budget.error || '');
 
         let budgetHtml = '';
+        (budget.non_inventory_items || []).forEach(description => {
+            budgetHtml += `<article class="budget-line"><div class="budget-line-main"><strong>${escapeHtml(description)}</strong><small class="d-block">No inventariable</small></div></article>`;
+        });
         (budget.lines || []).forEach((line, index) => {
             const componentId = `commitment-components-${index}`;
             const components = line.committed_components || [];

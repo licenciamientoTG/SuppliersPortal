@@ -124,6 +124,16 @@ class DirectPurchaseOrderBudgetPreviewTest extends TestCase
             ->assertJsonPath('rows.1.allocations.0.required', 5000);
     }
 
+    public function test_non_inventoriable_product_does_not_consult_budget_for_new_order(): void
+    {
+        $this->product->update(['is_inventoriable' => false]);
+
+        $this->preview([0 => $this->item(50000)])
+            ->assertOk()
+            ->assertJsonPath('rows.0.status', 'non_inventoriable')
+            ->assertJsonPath('rows.0.message', 'No inventariable');
+    }
+
     public function test_foreign_currency_is_converted_to_mxn_before_comparing(): void
     {
         ExchangeRate::create(['currency_from' => 'USD', 'currency_to' => 'MXN', 'rate' => 20, 'fetched_at' => now()]);

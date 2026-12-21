@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Relations\MorphMany;
 class DirectPurchaseOrderItem extends Model
 {
     use HasFactory;
+
     protected $table = 'odc_direct_purchase_order_items';
 
     protected $fillable = [
@@ -18,6 +19,7 @@ class DirectPurchaseOrderItem extends Model
         'cost_center_id',
         'expense_category_id',
         'budget_cedula_id',
+        'budget_exempt_non_inventory',
         'description',
         'quantity',
         'quantity_received',
@@ -32,17 +34,18 @@ class DirectPurchaseOrderItem extends Model
     ];
 
     protected $casts = [
-        'cost_center_id'    => 'integer',
+        'cost_center_id' => 'integer',
         'product_service_id' => 'integer',
         'expense_category_id' => 'integer',
         'budget_cedula_id' => 'integer',
-        'quantity'          => 'decimal:3',
+        'budget_exempt_non_inventory' => 'boolean',
+        'quantity' => 'decimal:3',
         'quantity_received' => 'decimal:3',
-        'unit_price'        => 'decimal:2',
-        'iva_rate'          => 'decimal:2',
-        'subtotal'          => 'decimal:2',
-        'iva_amount'        => 'decimal:2',
-        'total'             => 'decimal:2',
+        'unit_price' => 'decimal:2',
+        'iva_rate' => 'decimal:2',
+        'subtotal' => 'decimal:2',
+        'iva_amount' => 'decimal:2',
+        'total' => 'decimal:2',
     ];
 
     // --- Estado de recepción del ítem ---
@@ -165,7 +168,7 @@ class DirectPurchaseOrderItem extends Model
             0.00 => 'Exento (0%)',
             8.00 => 'Fronteriza (8%)',
             16.00 => 'General (16%)',
-            default => $rate . '%',
+            default => $rate.'%',
         };
     }
 

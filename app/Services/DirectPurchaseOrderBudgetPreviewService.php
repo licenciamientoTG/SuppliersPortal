@@ -73,7 +73,7 @@ class DirectPurchaseOrderBudgetPreviewService
 
         foreach ($items as $key => $item) {
             $result['rows'][$key] = $this->previewRow(
-                $user, $item, $rate, $month, $allowedCostCenterIds, $ownCommitted, $availableByKey, $usedByKey
+                $user, $item, $rate, $month, $allowedCostCenterIds, $ownCommitted, $availableByKey, $usedByKey, $ocd
             );
         }
 
@@ -89,6 +89,7 @@ class DirectPurchaseOrderBudgetPreviewService
         array $ownCommitted,
         array &$availableByKey,
         array &$usedByKey,
+        ?DirectPurchaseOrder $ocd,
     ): array {
         $costCenterId = (int) ($item['cost_center_id'] ?? 0);
         $productId = (int) ($item['product_service_id'] ?? 0);
@@ -104,6 +105,15 @@ class DirectPurchaseOrderBudgetPreviewService
         $product = ProductService::query()->find($productId);
         if (! $product) {
             return ['status' => 'error', 'message' => 'El producto ya no existe.'];
+        }
+
+        // Historical orders keep their original classification during edits.
+        $existing = $ocd?->items->firstWhere('product_service_id', $productId);
+        $newFlow = ! $ocd || $ocd->items->contains(fn ($row) => $row->budget_exempt_non_inventory !== null);
+        $exempt = $existing ? $existing->budget_exempt_non_inventory === true
+            : ($newFlow && $product->is_inventoriable === false);
+        if ($exempt) {
+            return ['status' => 'non_inventoriable', 'message' => 'No inventariable'];
         }
 
         try {

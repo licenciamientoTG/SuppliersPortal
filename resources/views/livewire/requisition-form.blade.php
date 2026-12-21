@@ -2315,6 +2315,8 @@ $(function() {
         const classification = selectedProductClassification();
         const categoryId     = classification?.expense_category_id || '';
         const budgetCedulaId = classification?.budget_cedula_id || '';
+        const selectedProduct = $('#modal_product_id').data('requisition-product') || {};
+        const nonInventoriable = selectedProduct.is_inventoriable === false;
 
         if (!costCenterId) {
             Swal.fire('Campo requerido', 'Selecciona el centro de costo de esta partida.', 'error');
@@ -2331,12 +2333,11 @@ $(function() {
             return;
         }
 
-        if (!classification) {
+        if (!classification && !nonInventoriable) {
             Swal.fire('Error', 'El producto no tiene subcuenta asignada.', 'error');
             return;
         }
 
-        const selectedProduct = $('#modal_product_id').data('requisition-product') || {};
         const minQty = parseFloat(selectedProduct.minimum_quantity);
         const maxQty = parseFloat(selectedProduct.maximum_quantity);
         const unit = selectedProduct.unit_of_measure || 'PZA';
@@ -2376,11 +2377,11 @@ $(function() {
             quantity:              quantity,
             unit:                  $('#modal_unit').val(),
             expense_category_id:   categoryId,
-            expense_category_name: classification.expense_category_name,
+            expense_category_name: classification?.expense_category_name || 'No inventariable',
             budget_cedula_id:      budgetCedulaId,
-            budget_cedula_name:    classification.budget_cedula_name,
-            account_name:          classification.account_name || '',
-            subaccount_name:       classification.subaccount_name || '',
+            budget_cedula_name:    classification?.budget_cedula_name || 'No inventariable',
+            account_name:          classification?.account_name || '',
+            subaccount_name:       classification?.subaccount_name || '',
             cost_center_id:        costCenterId,
             cost_center_name:      costCenterName,
             purchase_type:         purchaseType,

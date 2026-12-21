@@ -689,6 +689,9 @@ class DirectPurchaseOrderController extends Controller
         // así que se validan sumadas y no una por una.
         $groups = [];
         foreach ($directPurchaseOrder->items as $item) {
+            if ($item->budget_exempt_non_inventory === true) {
+                continue;
+            }
             $itemAmountMxn = $directPurchaseOrder->convertItemAmountToMxn((float) $item->subtotal);
             $cedulaId = $item->budget_cedula_id ? (int) $item->budget_cedula_id : null;
 
@@ -809,6 +812,7 @@ class DirectPurchaseOrderController extends Controller
                 'cost_center_id' => $itemData['cost_center_id'],
                 'expense_category_id' => $itemData['expense_category_id'],
                 'budget_cedula_id' => $itemData['budget_cedula_id'],
+                'budget_exempt_non_inventory' => $itemData['budget_exempt_non_inventory'] ?? null,
                 'description' => $itemData['description'],
                 'quantity' => $itemData['quantity'],
                 'unit_price' => $itemData['unit_price'],
@@ -818,6 +822,8 @@ class DirectPurchaseOrderController extends Controller
                 'notes' => $itemData['notes'] ?? null,
             ]);
         }
+
+        $directPurchaseOrder->unsetRelation('items');
     }
 
     private function syncDocuments(DirectPurchaseOrder $directPurchaseOrder, SaveDirectPurchaseOrderRequest $request, bool $isUpdate): void

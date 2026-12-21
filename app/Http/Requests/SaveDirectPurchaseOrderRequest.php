@@ -22,6 +22,7 @@ class SaveDirectPurchaseOrderRequest extends FormRequest
         $service = app(ProductBudgetClassificationService::class);
 
         $items = collect($this->items)->map(function (array $item, int $index) use ($service) {
+            unset($item['budget_exempt_non_inventory']);
             $productId = (int) ($item['product_service_id'] ?? 0);
 
             if (! $productId) {
@@ -31,6 +32,24 @@ class SaveDirectPurchaseOrderRequest extends FormRequest
             $product = ProductService::query()->find($productId);
 
             if (! $product) {
+                return $item;
+            }
+
+            // An existing order retains its original treatment, even after catalog changes.
+            $order = $this->route('directPurchaseOrder');
+            $existing = $order?->items->firstWhere('product_service_id', $productId);
+            $isNewFlow = ! $order || $order->items->contains(fn ($row) => $row->budget_exempt_non_inventory !== null);
+            $exempt = $existing ? $existing->budget_exempt_non_inventory === true
+                : ($isNewFlow && $product->is_inventoriable === false);
+
+            $item['budget_exempt_non_inventory'] = $existing ? $existing->budget_exempt_non_inventory : ($isNewFlow ? $exempt : null);
+            if ($exempt) {
+                $item['description'] = $product->getRequisitionDescription();
+                $item['unit_of_measure'] = $product->unit_of_measure;
+                $item['sku'] = $product->code;
+                $item['expense_category_id'] = null;
+                $item['budget_cedula_id'] = null;
+
                 return $item;
             }
 
@@ -104,8 +123,8 @@ class SaveDirectPurchaseOrderRequest extends FormRequest
             'items.*.quantity' => ['required', 'numeric', 'min:0.01', 'max:999999.99'],
             'items.*.unit_price' => ['required', 'numeric', 'min:0.01', 'max:999999.99'],
             'items.*.cost_center_id' => ['required', 'integer', 'exists:cost_centers,id'],
-            'items.*.expense_category_id' => ['required', 'integer', 'exists:expense_categories,id'],
-            'items.*.budget_cedula_id' => ['required', 'integer', 'exists:budget_cedulas,id'],
+            'items.*.expense_category_id' => ['nullable', 'integer', 'exists:expense_categories,id'],
+            'items.*.budget_cedula_id' => ['nullable', 'integer', 'exists:budget_cedulas,id'],
             'items.*.iva_rate' => ['required', 'numeric', 'in:0,8,16'],
 
             // ✅ AGREGADOS: Campos adicionales de la partida
@@ -198,6 +217,17 @@ class SaveDirectPurchaseOrderRequest extends FormRequest
             if ($this->has('items')) {
                 foreach ($this->classificationErrors as $field => $message) {
                     $validator->errors()->add($field, $message);
+                }
+
+                foreach ($this->items as $index => $item) {
+                    if (($item['budget_exempt_non_inventory'] ?? false) !== true) {
+                        if (empty($item['expense_category_id'])) {
+                            $validator->errors()->add("items.{$index}.expense_category_id", 'Debe seleccionar una cuenta para cada partida.');
+                        }
+                        if (empty($item['budget_cedula_id'])) {
+                            $validator->errors()->add("items.{$index}.budget_cedula_id", 'Debe seleccionar una subcuenta para cada partida.');
+                        }
+                    }
                 }
 
                 $nativeTotal = $this->calculateTotal();

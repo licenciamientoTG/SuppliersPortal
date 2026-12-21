@@ -282,7 +282,7 @@ class BudgetAllocationService
 
         if ($summary->items->isNotEmpty()) {
             return $summary->items
-                ->filter(fn (QuotationSummaryItem $item) => (float) $item->approved_quantity > 0)
+                ->filter(fn (QuotationSummaryItem $item) => (float) $item->approved_quantity > 0 && $item->requisitionItem?->budget_exempt_non_inventory !== true)
                 ->map(function (QuotationSummaryItem $item) {
                     $requisitionItem = $item->requisitionItem;
                     $response = $item->rfqResponse;
@@ -331,6 +331,7 @@ class BudgetAllocationService
             ->where('supplier_id', $summary->selected_supplier_id)
             ->where('status', 'SUBMITTED')
             ->where('not_available', false)
+            ->filter(fn ($response) => $response->requisitionItem?->budget_exempt_non_inventory !== true)
             ->map(function ($response) {
                 $requisitionItem = $response->requisitionItem;
 
@@ -673,6 +674,7 @@ class BudgetAllocationService
             $order->loadMissing('items');
 
             return $order->items
+                ->filter(fn ($item) => $item->budget_exempt_non_inventory !== true)
                 ->map(fn ($item) => [
                     'cost_center_id' => $item->cost_center_id,
                     'expense_category_id' => $item->expense_category_id,
@@ -689,6 +691,7 @@ class BudgetAllocationService
             $order->loadMissing('items.requisitionItem');
 
             return $order->items
+                ->filter(fn ($item) => $item->requisitionItem?->budget_exempt_non_inventory !== true)
                 ->filter(fn ($item) => $item->requisitionItem !== null && $item->requisitionItem->cost_center_id !== null)
                 ->map(fn ($item) => [
                     'cost_center_id' => $item->requisitionItem->cost_center_id,
@@ -864,6 +867,7 @@ class BudgetAllocationService
             $order->loadMissing('items.costCenter');
 
             return $order->items
+                ->filter(fn ($item) => $item->budget_exempt_non_inventory !== true)
                 ->groupBy(fn ($item) => implode('|', [
                     $item->cost_center_id,
                     $item->expense_category_id,
@@ -914,6 +918,7 @@ class BudgetAllocationService
             $applicationMonth = $order->created_at->format('Y-m');
 
             return $order->items
+                ->filter(fn ($item) => $item->requisitionItem?->budget_exempt_non_inventory !== true)
                 ->groupBy(fn ($item) => implode('|', [
                     $item->requisitionItem?->cost_center_id,
                     $item->requisitionItem?->expense_category_id,

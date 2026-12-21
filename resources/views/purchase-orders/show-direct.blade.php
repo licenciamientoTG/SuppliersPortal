@@ -429,21 +429,26 @@
                     <div class="d-flex justify-content-between align-items-center gap-2 flex-wrap mb-3">
                         <span class="ocd-budget-heading">Impacto presupuestal</span>
                         <small class="text-success fw-semibold">
-                            {{ $budgetSnapshot['has_budget_totals'] ? 'Disponible actual: '.$budgetSnapshot['available_total'] : 'Centro de consumo libre o sin límite' }}
+                            {{ $budgetSnapshot['has_budget_totals'] ? 'Disponible actual: '.$budgetSnapshot['available_total'] : ($ocd->items->contains(fn ($item) => $item->budget_exempt_non_inventory === true) ? 'No inventariable' : 'Centro de consumo libre o sin límite') }}
                         </small>
                     </div>
+                    @if(count($budgetSnapshot['lines']) > 0 || ! $ocd->items->contains(fn ($item) => $item->budget_exempt_non_inventory === true))
                     <div class="row g-2 mb-3">
                         <div class="col-6 col-lg-3"><div class="ocd-budget-metric"><span>Asignado</span><strong>{{ $budgetSnapshot['assigned_total'] }}</strong></div></div>
                         <div class="col-6 col-lg-3"><div class="ocd-budget-metric committed" role="button" tabindex="0" data-ocd-open-all aria-label="Abrir detalle del saldo comprometido"><span>Comprometido</span><strong>{{ $budgetSnapshot['committed_total'] }}</strong><small>Haz clic para ver su composición</small></div></div>
                         <div class="col-6 col-lg-3"><div class="ocd-budget-metric available"><span>Disponible</span><strong>{{ $budgetSnapshot['available_total'] }}</strong></div></div>
                         <div class="col-6 col-lg-3"><div class="ocd-budget-metric request"><span>Esta OCD</span><strong>{{ $budgetSnapshot['requested_total'] }}</strong></div></div>
                     </div>
+                    @endif
 
                     @if($budgetSnapshot['error'])
                         <div class="alert alert-warning py-2 px-3 mb-3">{{ $budgetSnapshot['error'] }}</div>
                     @endif
 
                     <div class="d-grid gap-2">
+                        @foreach($ocd->items->filter(fn ($item) => $item->budget_exempt_non_inventory === true) as $exemptItem)
+                            <article class="ocd-budget-line"><div class="ocd-budget-line-main"><strong>{{ $exemptItem->description }}</strong><small>No inventariable</small></div></article>
+                        @endforeach
                         @forelse($budgetSnapshot['lines'] as $lineIndex => $line)
                             @php
                                 $components = collect($line['committed_components'] ?? []);
@@ -488,7 +493,7 @@
                                 </div>
                             </article>
                         @empty
-                            <div class="text-center text-muted py-3">No se encontró desglose presupuestal para esta OCD.</div>
+                            @unless($ocd->items->contains(fn ($item) => $item->budget_exempt_non_inventory === true))<div class="text-center text-muted py-3">No se encontró desglose presupuestal para esta OCD.</div>@endunless
                         @endforelse
                     </div>
                 </section>

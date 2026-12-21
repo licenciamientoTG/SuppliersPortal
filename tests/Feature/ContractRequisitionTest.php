@@ -414,6 +414,30 @@ class ContractRequisitionTest extends TestCase
         Notification::assertSentTo($supplier, PurchaseOrderIssuedNotification::class);
     }
 
+    public function test_non_inventoriable_contract_requisition_does_not_need_budget(): void
+    {
+        $user = User::factory()->create();
+        $company = Company::factory()->create(['is_active' => true]);
+        $location = ReceivingLocation::factory()->create(['company_id' => $company->id]);
+        $center = CostCenter::factory()->create(['company_id' => $company->id, 'budget_type' => 'ANNUAL', 'status' => 'ACTIVO']);
+        $user->companies()->attach($company->id);
+        $user->costCenters()->attach($center->id, ['is_active' => true]);
+        $product = ProductService::factory()->create(['is_inventoriable' => false]);
+        $contract = Contract::factory()->create(['company_id' => $company->id, 'supplier_id' => Supplier::factory(), 'status' => 'active']);
+        $contractProduct = ContractProduct::factory()->create(['contract_id' => $contract->id, 'product_service_id' => $product->id, 'currency_code' => 'MXN']);
+        $this->actingAs($user);
+
+        Livewire::test(ContractRequisitionForm::class)
+            ->set('company_id', $company->id)->set('receiving_location_id', $location->id)
+            ->set('newItem.contract_id', $contract->id)->set('newItem.contract_product_id', $contractProduct->id)
+            ->set('newItem.quantity', 1)->set('newItem.cost_center_id', $center->id)
+            ->call('addItem')->assertHasNoErrors()->call('submit')->assertHasNoErrors();
+
+        $this->assertDatabaseHas('requisition_items', ['product_service_id' => $product->id, 'budget_exempt_non_inventory' => true,
+            'expense_category_id' => null, 'budget_cedula_id' => null]);
+        $this->assertDatabaseCount('budget_commitments', 0);
+    }
+
     public function test_livewire_contract_catalog_is_scoped_to_user_access(): void
     {
         $user = User::factory()->create();

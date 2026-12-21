@@ -1095,6 +1095,7 @@ $(document).ready(function() {
                             'data-estimated-price': product.estimated_price || 0
                         });
                         $option.data('budget-classification', product.budget_classification || null);
+                        $option.data('non-inventoriable', product.is_inventoriable === false);
                         $productSelect.append($option);
                     });
                 }
@@ -1189,13 +1190,24 @@ $(document).ready(function() {
         const classification = $option.data('budget-classification');
         const categorySelect = row.find('.item-expense-category');
 
-        if (!classification) {
+        if (!classification && !$option.data('non-inventoriable')) {
             categorySelect.html('<option value=""></option>').val('');
             row.find('.item-budget-cedula').val('');
             row.find('.item-description').val('');
             row.find('.item-unit').val('');
             row.find('.item-sku').val('');
             return false;
+        }
+
+        if (!classification) {
+            categorySelect.html('<option value="">No inventariable</option>').val('');
+            row.find('.item-budget-cedula').val('');
+            row.find('.item-description').val($option.data('description') || $option.text());
+            row.find('.item-unit').val($option.data('unit') || 'PZA');
+            row.find('.item-sku').val($option.data('code') || '');
+            calculateItemRow(row);
+            calculateTotals();
+            return true;
         }
 
         categorySelect.html(`<option value="${classification.expense_category_id}">${classification.expense_category_name}</option>`)
@@ -2086,6 +2098,11 @@ $(document).ready(function() {
             const $target = row.find('.item-budget').empty();
 
             if (!result || result.status === 'incomplete') {
+                return;
+            }
+
+            if (result.status === 'non_inventoriable') {
+                $target.text('No inventariable');
                 return;
             }
 

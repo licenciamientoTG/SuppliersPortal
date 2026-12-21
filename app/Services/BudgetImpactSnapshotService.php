@@ -40,7 +40,7 @@ class BudgetImpactSnapshotService
                 })
                 ->values();
 
-            return $this->build(
+            $snapshot = $this->build(
                 $lines,
                 fn (BudgetCommitment $commitment) => (int) $commitment->quotation_summary_id === (int) $summary->id,
                 function (float $amount) use ($summary): array {
@@ -55,6 +55,11 @@ class BudgetImpactSnapshotService
                 },
                 (bool) ($summary->isPending() && $summary->budget_reserved_at && ! $summary->budget_released_at)
             );
+            $snapshot['non_inventory_items'] = $summary->items
+                ->filter(fn ($item) => $item->requisitionItem?->budget_exempt_non_inventory === true)
+                ->map(fn ($item) => $item->requisitionItem->description)->values()->all();
+
+            return $snapshot;
         } catch (Throwable $exception) {
             return $this->emptySnapshot($exception->getMessage());
         }

@@ -106,7 +106,7 @@ class ContractRequisitionForm extends Component
             ->byCompany($companyId)
             ->whereHas('products.product', fn ($query) => $query
                 ->active()
-                ->withAllowedSubaccounts($allowedSubaccounts))
+                ->where(fn ($q) => $q->where('is_inventoriable', false)->orWhere(fn ($q) => $q->withAllowedSubaccounts($allowedSubaccounts))))
             ->with('supplier')
             ->get();
 
@@ -147,7 +147,7 @@ class ContractRequisitionForm extends Component
                 ->where('company_id', (int) $this->company_id))
             ->whereHas('product', fn ($query) => $query
                 ->active()
-                ->withAllowedSubaccounts($allowedSubaccounts))
+                ->where(fn ($q) => $q->where('is_inventoriable', false)->orWhere(fn ($q) => $q->withAllowedSubaccounts($allowedSubaccounts))))
             ->with('product')
             ->get();
 
@@ -207,7 +207,7 @@ class ContractRequisitionForm extends Component
             ->where('contract_id', $this->newItem['contract_id'])
             ->whereHas('product', fn ($query) => $query
                 ->active()
-                ->withAllowedSubaccounts(app(BudgetAccessService::class)->subaccountIdsFor(Auth::user())))
+                ->where(fn ($q) => $q->where('is_inventoriable', false)->orWhere(fn ($q) => $q->withAllowedSubaccounts(app(BudgetAccessService::class)->subaccountIdsFor(Auth::user())))))
             ->with('product')
             ->first();
 
@@ -233,14 +233,15 @@ class ContractRequisitionForm extends Component
         }
 
         $classification = $this->classificationForProduct($product);
-        if (! app(BudgetAccessService::class)->subaccountIdsFor(Auth::user())->contains($classification['subaccount_id'])) {
+        $exempt = $product->is_inventoriable === false;
+        if (! $exempt && ! app(BudgetAccessService::class)->subaccountIdsFor(Auth::user())->contains($classification['subaccount_id'])) {
             $this->addError('newItem.contract_product_id', 'El producto no corresponde a una subcuenta permitida para tu perfil presupuestal.');
 
             return;
         }
         $budgetCedula = BudgetCedula::find($classification['budget_cedula_id']);
 
-        if (! $budgetCedula) {
+        if (! $exempt && ! $budgetCedula) {
             $this->addError('newItem.contract_product_id', 'El producto no tiene subcuenta presupuestal asignada.');
 
             return;
@@ -265,9 +266,9 @@ class ContractRequisitionForm extends Component
             'quantity' => (float) $this->newItem['quantity'],
             'cost_center_id' => (int) $this->newItem['cost_center_id'],
             'cost_center_name' => trim(($costCenter->code ? "{$costCenter->code} - " : '').$costCenter->name),
-            'budget_cedula_id' => (int) $classification['budget_cedula_id'],
+            'budget_cedula_id' => $classification['budget_cedula_id'],
             'budget_cedula_name' => $classification['budget_cedula_name'],
-            'expense_category_id' => (int) $classification['expense_category_id'],
+            'expense_category_id' => $classification['expense_category_id'],
             'expense_category_name' => $classification['expense_category_name'],
             'account_name' => $classification['account_name'],
             'subaccount_name' => $classification['subaccount_name'],
@@ -337,6 +338,7 @@ class ContractRequisitionForm extends Component
                         'cost_center_id' => $itemData['cost_center_id'],
                         'budget_cedula_id' => $itemData['budget_cedula_id'],
                         'expense_category_id' => $itemData['expense_category_id'],
+                        'budget_exempt_non_inventory' => $itemData['budget_exempt_non_inventory'],
                         'notes' => $itemData['notes'] ?? null,
                     ]);
                 }
@@ -455,8 +457,9 @@ class ContractRequisitionForm extends Component
                 ]);
             }
 
-            if ($allowedSubaccounts->isEmpty()
-                || ! $allowedSubaccounts->contains($classification['subaccount_id'])) {
+            $exempt = $product->is_inventoriable === false;
+            if (! $exempt && ($allowedSubaccounts->isEmpty()
+                || ! $allowedSubaccounts->contains($classification['subaccount_id']))) {
                 throw ValidationException::withMessages([
                     'items' => 'La partida '.($index + 1).' usa un producto fuera de tu perfil presupuestal.',
                 ]);
@@ -481,19 +484,19 @@ class ContractRequisitionForm extends Component
                 ]);
             }
 
-            if (! $costCenter->hasAnnualBudget($this->fiscalYear)) {
+            if (! $exempt && ! $costCenter->hasAnnualBudget($this->fiscalYear)) {
                 throw ValidationException::withMessages([
                     'items' => 'La partida '.($index + 1)." usa un centro de costo sin presupuesto configurado para {$this->fiscalYear}.",
                 ]);
             }
 
-            if (! $budgetCedula || (int) $budgetCedula->id !== (int) $classification['budget_cedula_id']) {
+            if (! $exempt && (! $budgetCedula || (int) $budgetCedula->id !== (int) $classification['budget_cedula_id'])) {
                 throw ValidationException::withMessages([
                     'items' => 'La partida '.($index + 1).' tiene una subcuenta distinta a la inferida por producto.',
                 ]);
             }
 
-            if (! $budgetCedulaCatalogService->isValidCedulaForContext(
+            if (! $exempt && ! $budgetCedulaCatalogService->isValidCedulaForContext(
                 (int) $costCenter->id,
                 (int) $classification['expense_category_id'],
                 (int) $budgetCedula->id,
@@ -505,7 +508,7 @@ class ContractRequisitionForm extends Component
             }
 
             $lineSubtotal = round((float) $contractProduct->unit_price * (float) $item['quantity'], 2);
-            $budgetCheck = $budgetAllocationService->checkAvailability(
+            $budgetCheck = $exempt ? ['available' => true] : $budgetAllocationService->checkAvailability(
                 (int) $costCenter->id,
                 $this->fiscalYear,
                 $month,
@@ -529,8 +532,9 @@ class ContractRequisitionForm extends Component
                 'description' => $this->resolveProductDescription($product, $contractProduct),
                 'product_code' => $product->code,
                 'item_category' => $product->product_type,
-                'budget_cedula_id' => (int) $budgetCedula->id,
-                'expense_category_id' => (int) $classification['expense_category_id'],
+                'budget_cedula_id' => $exempt ? null : (int) $budgetCedula->id,
+                'expense_category_id' => $exempt ? null : (int) $classification['expense_category_id'],
+                'budget_exempt_non_inventory' => $exempt,
                 'suggested_vendor_id' => $product->default_vendor_id,
             ]);
         }
@@ -644,6 +648,12 @@ class ContractRequisitionForm extends Component
             ]);
         }
 
+        if ($product->is_inventoriable === false) {
+            return ['subaccount_id' => null, 'budget_cedula_id' => null, 'expense_category_id' => null,
+                'budget_cedula_name' => 'No inventariable', 'expense_category_name' => 'No inventariable',
+                'account_name' => 'No inventariable', 'subaccount_name' => 'No inventariable'];
+        }
+
         try {
             return app(ProductBudgetClassificationService::class)->resolveForProduct($product, Auth::user()?->department_id);
         } catch (RuntimeException $exception) {
@@ -659,6 +669,14 @@ class ContractRequisitionForm extends Component
             $this->newItem['expense_category_id'] = '';
             $this->newItem['budget_cedula_id'] = '';
             $this->newItemBudgetClassification = null;
+
+            return;
+        }
+
+        if ($product->is_inventoriable === false) {
+            $this->newItem['expense_category_id'] = '';
+            $this->newItem['budget_cedula_id'] = '';
+            $this->newItemBudgetClassification = $this->classificationForProduct($product);
 
             return;
         }

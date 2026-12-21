@@ -292,8 +292,7 @@ class RequisitionController extends Controller
         Request $request,
         Requisition $requisition,
         QuotationRejectionWorkflowService $quotationRejectionWorkflowService,
-    ): RedirectResponse
-    {
+    ): RedirectResponse {
         $this->authorize('update', $requisition);
 
         // Solo se pueden cancelar requisiciones en estados activos
@@ -600,8 +599,9 @@ class RequisitionController extends Controller
 
             // === Datos definidos por el requisitor ===
             // RN-010A, RN-010B: Categoría de gasto OBLIGATORIA, definida por REQUISITOR
-            'expense_category_id' => $itemData['expense_category_id'],
-            'budget_cedula_id' => $itemData['budget_cedula_id'],
+            'expense_category_id' => $itemData['expense_category_id'] ?? null,
+            'budget_cedula_id' => $itemData['budget_cedula_id'] ?? null,
+            'budget_exempt_non_inventory' => $itemId ? $requisition->items()->find($itemId)?->budget_exempt_non_inventory : ($requisition->wasRecentlyCreated ? $product->is_inventoriable === false : null),
             'cost_center_id' => $resolvedCostCenterId,
 
             // Cantidad solicitada (mínimo 0.001)

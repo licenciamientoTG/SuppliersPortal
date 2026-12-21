@@ -465,6 +465,8 @@ Route::middleware(['auth', 'lock'])->group(function () {
         Route::get('/data', [\App\Http\Controllers\IssuedPurchaseOrdersReportController::class, 'data'])->name('data');
         Route::get('/export/{format}', [\App\Http\Controllers\IssuedPurchaseOrdersReportController::class, 'export'])->middleware('can:reportes.purchase_orders_issued.exportar')->whereIn('format', ['xlsx', 'csv'])->name('export');
     });
+    Route::get('reportes/compras/no-inventariables', [\App\Http\Controllers\NonInventoryOrdersReportController::class, 'index'])
+        ->middleware('module.access:reports')->name('non-inventory-orders-report.index');
     Route::prefix('reportes/compras/modificaciones-oc')->name('purchase-order-amendments-reports.')->middleware('can:reportes.po_amendments.ver')->group(function () {
         Route::get('/', [\App\Http\Controllers\PurchaseOrderAmendmentsReportController::class, 'index'])->name('index');
         Route::get('/data', [\App\Http\Controllers\PurchaseOrderAmendmentsReportController::class, 'data'])->name('data');

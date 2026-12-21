@@ -212,6 +212,8 @@ class RequisitionForm extends Component
             }
         }
 
+        $this->items = array_map(fn ($item) => $this->enrichItemWithBudgetClassification($item), $this->items);
+
         if (! $this->receivingLocationBelongsToCompany()) {
             $this->addError('receiving_location_id', 'La ubicación de recepción no pertenece a la compañía seleccionada.');
             $this->dispatch('validation-error', message: 'La ubicación de recepción no pertenece a la compañía seleccionada.');
@@ -225,6 +227,8 @@ class RequisitionForm extends Component
             if ($this->isEditMode) {
                 // ===== MODO EDICIÓN =====
                 $requisition = Requisition::findOrFail($this->requisitionId);
+                $existingExemptions = $requisition->items()->get()->keyBy('product_service_id');
+                $newFlow = $existingExemptions->contains(fn ($item) => $item->budget_exempt_non_inventory !== null);
                 $existingAttachments = $requisition->items()
                     ->with('attachment')
                     ->orderBy('line_number')
@@ -266,6 +270,9 @@ class RequisitionForm extends Component
                         'description' => $itemDescription,
                         'expense_category_id' => $item['expense_category_id'],
                         'budget_cedula_id' => $item['budget_cedula_id'],
+                        'budget_exempt_non_inventory' => $existingExemptions->has($product->id)
+                            ? $existingExemptions->get($product->id)->budget_exempt_non_inventory
+                            : ($newFlow ? $product->is_inventoriable === false : null),
                         'cost_center_id' => $item['cost_center_id'],
                         'item_category' => $product->product_type,
                         'quantity' => $item['quantity'],
@@ -308,6 +315,7 @@ class RequisitionForm extends Component
                         'description' => $itemDescription,
                         'expense_category_id' => $item['expense_category_id'],
                         'budget_cedula_id' => $item['budget_cedula_id'],
+                        'budget_exempt_non_inventory' => $product->is_inventoriable === false,
                         'cost_center_id' => $item['cost_center_id'],
                         'item_category' => $product->product_type,
                         'quantity' => $item['quantity'],
@@ -614,8 +622,6 @@ class RequisitionForm extends Component
         $itemData = $this->enrichItemWithBudgetClassification($itemData);
 
         if (empty($itemData['product_id'])
-            || empty($itemData['expense_category_id'])
-            || empty($itemData['budget_cedula_id'])
             || empty($itemData['cost_center_id'])) {
             return 'Faltan campos obligatorios';
         }
@@ -627,6 +633,24 @@ class RequisitionForm extends Component
 
         if (! $product) {
             return 'El producto seleccionado no está disponible.';
+        }
+
+        $validCostCenter = Auth::user()->costCenters()
+            ->where('cost_centers.id', (int) $itemData['cost_center_id'])
+            ->where('cost_centers.company_id', (int) $this->company_id)
+            ->where('cost_centers.status', 'ACTIVO')
+            ->whereNull('cost_centers.deleted_at')
+            ->wherePivot('is_active', true)->exists();
+        if (! $validCostCenter) {
+            return 'El centro de costo no pertenece a la compañía o no está disponible para tu usuario.';
+        }
+
+        if ($this->isExemptProduct($product)) {
+            return null;
+        }
+
+        if (empty($itemData['expense_category_id']) || empty($itemData['budget_cedula_id'])) {
+            return 'Faltan campos obligatorios';
         }
 
         $allowedSubaccounts = app(BudgetAccessService::class)->subaccountIdsFor(Auth::user());
@@ -684,6 +708,14 @@ class RequisitionForm extends Component
             return $itemData;
         }
 
+        $product = ProductService::find($itemData['product_id']);
+        if ($product && $this->isExemptProduct($product)) {
+            return array_merge($itemData, [
+                'expense_category_id' => null, 'expense_category_name' => 'No inventariable',
+                'budget_cedula_id' => null, 'budget_cedula_name' => 'No inventariable',
+            ]);
+        }
+
         try {
             $classification = app(ProductBudgetClassificationService::class)
                 ->resolveForProduct((int) $itemData['product_id'], Auth::user()?->department_id);
@@ -699,5 +731,21 @@ class RequisitionForm extends Component
             'account_name' => $classification['account_name'],
             'subaccount_name' => $classification['subaccount_name'],
         ]);
+    }
+
+    private function isExemptProduct(ProductService $product): bool
+    {
+        if (! $this->isEditMode) {
+            return $product->is_inventoriable === false;
+        }
+
+        $items = RequisitionItem::query()->where('requisition_id', $this->requisitionId)->get();
+        $existing = $items->firstWhere('product_service_id', $product->id);
+        if ($existing) {
+            return $existing->budget_exempt_non_inventory === true;
+        }
+
+        return $items->contains(fn ($item) => $item->budget_exempt_non_inventory !== null)
+            && $product->is_inventoriable === false;
     }
 }

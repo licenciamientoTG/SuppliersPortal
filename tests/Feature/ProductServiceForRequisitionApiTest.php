@@ -45,6 +45,45 @@ class ProductServiceForRequisitionApiTest extends TestCase
         ]);
     }
 
+    public function test_non_inventoriable_product_without_subaccount_is_selectable(): void
+    {
+        $context = $this->createContext();
+        $product = ProductService::factory()->create([
+            'short_name' => 'Aditivo sin subcuenta', 'is_inventoriable' => false,
+            'status' => ProductServiceStatus::ACTIVE->value, 'is_active' => true,
+        ]);
+
+        $this->actingAs($context['user'])->getJson(route('products-services.api.active-for-requisitions', [
+            'company_id' => $context['company']->id, 'cost_center_id' => $context['costCenter']->id,
+            'search' => 'Aditivo sin subcuenta',
+        ]))->assertOk()->assertJsonFragment(['id' => $product->id, 'is_inventoriable' => false]);
+    }
+
+    public function test_new_requisition_can_save_non_inventoriable_without_budget_classification(): void
+    {
+        $context = $this->createContext();
+        $product = ProductService::factory()->create([
+            'is_inventoriable' => false, 'status' => ProductServiceStatus::ACTIVE->value, 'is_active' => true,
+        ]);
+        $location = \App\Models\ReceivingLocation::factory()->create(['company_id' => $context['company']->id]);
+        $this->actingAs($context['user']);
+
+        \Livewire\Livewire::test(\App\Livewire\RequisitionForm::class)
+            ->set('company_id', $context['company']->id)
+            ->set('receiving_location_id', $location->id)
+            ->call('addItem', [
+                'product_id' => $product->id, 'product_name' => $product->short_name,
+                'quantity' => 1, 'unit' => 'LITRO', 'cost_center_id' => $context['costCenter']->id,
+                'cost_center_name' => $context['costCenter']->name, 'purchase_type' => 'Gasto Staff',
+            ])
+            ->call('saveDraft');
+
+        $this->assertDatabaseHas('requisition_items', [
+            'product_service_id' => $product->id, 'budget_exempt_non_inventory' => true,
+            'expense_category_id' => null, 'budget_cedula_id' => null,
+        ]);
+    }
+
     public function test_purchase_order_user_can_load_products_without_requisition_view_access(): void
     {
         $context = $this->createContext();
